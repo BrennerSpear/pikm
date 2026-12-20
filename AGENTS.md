@@ -41,7 +41,7 @@ WebAuthn Passkeys require a valid HTTPS origin (`https://<pi-name>.<tailnet>.ts.
    ```bash
    sudo tailscale serve --bg http://127.0.0.1:8787
    ```
-3. Set **`PIKEY_ORIGIN`** in `/etc/pikey/pikey.env` to the exact `https://<hostname>.<tailnet>.ts.net` URL shown by `tailscale serve status`. **Omit `PIKEY_RP_ID`** so it derives automatically as the bare hostname (setting `PIKEY_RP_ID` to an `https://` URL will fail startup):
+3. Set **`PIKEY_ORIGIN`** in `/etc/pikey/pikey.env` to the exact `https://<hostname>.<tailnet>.ts.net` URL shown by `tailscale serve status` (the WebAuthn RP ID is derived automatically from its hostname):
    ```bash
    echo "PIKEY_ORIGIN=https://<hostname>.<tailnet>.ts.net" | sudo tee /etc/pikey/pikey.env >/dev/null
    ```

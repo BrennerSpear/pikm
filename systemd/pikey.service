@@ -7,7 +7,6 @@ After=pikey-gadget.service network.target
 User=pikey
 Group=pikey
 WorkingDirectory=/var/lib/pikey
-Environment=PIKEY_HOST=127.0.0.1 PIKEY_PORT=8787 PIKEY_DATA_DIR=/var/lib/pikey
 EnvironmentFile=/etc/pikey/pikey.env
 ExecStart=/opt/pikey/.venv/bin/pikey-server
 Restart=on-failure

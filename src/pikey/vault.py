@@ -16,7 +16,7 @@ Each credential carries its own sealed copy of the secret, in one of two modes:
 ``prf``
     Zero-knowledge. The browser encrypts the secret with AES-256-GCM, using the
     raw 32-byte WebAuthn PRF output as the key, and sends only
-    ``{ciphertext, iv, salt}``. The key never touches this machine's disk; it is
+    ``{ciphertext, iv}``. The key never touches this machine's disk; it is
     re-derived by the authenticator on every unlock.
 ``local``
     Fallback for browsers without the PRF extension. The secret is encrypted
@@ -31,12 +31,12 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import copy
 import json
 import os
 import secrets
 import sys
 import threading
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,9 +45,6 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 DEFAULT_DATA_DIR = "/var/lib/pikey"
-VAULT_FILE = "vault.json"
-KEY_FILE = "vault.key"
-BOOTSTRAP_FILE = "bootstrap.token"
 
 MODE_PRF = "prf"
 MODE_LOCAL = "local"
@@ -58,7 +55,6 @@ GCM_TAG_BYTES = 16
 PRF_SALT_BYTES = 32
 MAX_SECRET_BYTES = 1024
 MIN_BOOTSTRAP_TOKEN_CHARS = 16
-_VAULT_VERSION = 1
 
 
 class VaultError(Exception):
@@ -87,8 +83,15 @@ class StoredCredential:
     public_key: bytes
     sign_count: int
     label: str
-    created_at: int
-    mode: str
+
+
+def _to_credential(record: dict[str, Any]) -> StoredCredential:
+    return StoredCredential(
+        credential_id=b64u_decode(record["credential_id"]),
+        public_key=b64u_decode(record["public_key"]),
+        sign_count=int(record["sign_count"]),
+        label=str(record.get("label", "")),
+    )
 
 
 def _write_private(path: Path, data: bytes, *, exclusive: bool = False) -> None:
@@ -120,6 +123,9 @@ class Vault:
 
     def __init__(self, data_dir: str | os.PathLike[str] | None = None) -> None:
         self.data_dir = Path(data_dir or os.environ.get("PIKEY_DATA_DIR") or DEFAULT_DATA_DIR)
+        self._vault_path = self.data_dir / "vault.json"
+        self._key_path = self.data_dir / "vault.key"
+        self._bootstrap_path = self.data_dir / "bootstrap.token"
         self._lock = threading.RLock()
         try:
             self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -129,69 +135,43 @@ class Vault:
 
     # ------------------------------------------------------------------ files
 
-    @property
-    def _vault_path(self) -> Path:
-        return self.data_dir / VAULT_FILE
-
-    @property
-    def _key_path(self) -> Path:
-        return self.data_dir / KEY_FILE
-
-    @property
-    def _bootstrap_path(self) -> Path:
-        return self.data_dir / BOOTSTRAP_FILE
-
     def _load(self) -> dict[str, Any]:
         try:
-            raw = self._vault_path.read_bytes()
-        except FileNotFoundError:
-            return {"version": _VAULT_VERSION, "prf_salt": None, "credentials": []}
-        except OSError as exc:
-            raise VaultError("cannot read vault file") from exc
-        try:
-            state = json.loads(raw)
-            if not isinstance(state, dict) or not isinstance(state.get("credentials"), list):
-                raise ValueError("unexpected structure")
+            state = json.loads(self._vault_path.read_bytes())
+            # Touch every field now so a damaged vault fails at startup.
             for record in state["credentials"]:
-                # Touch every field now so a damaged vault fails at startup.
-                b64u_decode(record["credential_id"])
-                b64u_decode(record["public_key"])
-                int(record["sign_count"])
+                _to_credential(record)
                 if record["secret"]["mode"] not in (MODE_PRF, MODE_LOCAL):
                     raise ValueError("unknown secret mode")
-        except (ValueError, KeyError, TypeError, VaultError) as exc:
+        except FileNotFoundError:
+            return {"prf_salt": None, "credentials": []}
+        except (OSError, ValueError, KeyError, TypeError, VaultError) as exc:
             # Fail closed: never silently start over a damaged vault.
-            raise VaultError("vault file is corrupt") from exc
-        state.setdefault("version", _VAULT_VERSION)
-        state.setdefault("prf_salt", None)
+            raise VaultError("vault file is unreadable or corrupt") from exc
         return state
 
-    def _save(self) -> None:
-        payload = json.dumps(self._state, indent=2, sort_keys=True).encode("utf-8")
+    def _draft(self) -> dict[str, Any]:
+        """A private copy of the state to mutate and then hand to :meth:`_save`."""
+        return copy.deepcopy(self._state)
+
+    def _save(self, state: dict[str, Any]) -> None:
+        """Write ``state`` to disk, and only then make it the live state."""
+        payload = json.dumps(state, indent=2, sort_keys=True).encode("utf-8")
         try:
             _write_private(self._vault_path, payload)
         except OSError as exc:
             raise VaultError("cannot write vault file") from exc
+        self._state = state
 
     # ------------------------------------------------------------ credentials
 
     @staticmethod
-    def _to_credential(record: dict[str, Any]) -> StoredCredential:
-        return StoredCredential(
-            credential_id=b64u_decode(record["credential_id"]),
-            public_key=b64u_decode(record["public_key"]),
-            sign_count=int(record["sign_count"]),
-            label=str(record.get("label", "")),
-            created_at=int(record.get("created_at", 0)),
-            mode=record["secret"]["mode"],
-        )
-
-    def _find(self, credential_id: bytes) -> dict[str, Any] | None:
+    def _find(state: dict[str, Any], credential_id: bytes) -> dict[str, Any]:
         wanted = b64u_encode(credential_id)
-        for record in self._state["credentials"]:
+        for record in state["credentials"]:
             if record["credential_id"] == wanted:
                 return record
-        return None
+        raise VaultError("unknown credential")
 
     @property
     def passkey_count(self) -> int:
@@ -213,12 +193,14 @@ class Vault:
 
     def list_credentials(self) -> list[StoredCredential]:
         with self._lock:
-            return [self._to_credential(record) for record in self._state["credentials"]]
+            return [_to_credential(record) for record in self._state["credentials"]]
 
     def get_credential(self, credential_id: bytes) -> StoredCredential | None:
         with self._lock:
-            record = self._find(credential_id)
-            return self._to_credential(record) if record else None
+            try:
+                return _to_credential(self._find(self._state, credential_id))
+            except VaultError:
+                return None
 
     def add_credential(
         self,
@@ -228,45 +210,42 @@ class Vault:
         sign_count: int,
         label: str,
         secret: dict[str, str],
-    ) -> StoredCredential:
+    ) -> None:
         """Persist a new passkey together with its sealed secret."""
         if secret.get("mode") not in (MODE_PRF, MODE_LOCAL):
             raise VaultError("unknown secret mode")
-        record = {
-            "credential_id": b64u_encode(credential_id),
-            "public_key": b64u_encode(public_key),
-            "sign_count": int(sign_count),
-            "label": label,
-            "created_at": int(time.time()),
-            "secret": dict(secret),
-        }
         with self._lock:
-            if self._find(credential_id) is not None:
+            if self.get_credential(credential_id) is not None:
                 raise VaultError("credential is already registered")
-            self._state["credentials"].append(record)
-            try:
-                self._save()
-            except VaultError:
-                self._state["credentials"].remove(record)
-                raise
-            return self._to_credential(record)
+            state = self._draft()
+            state["credentials"].append(
+                {
+                    "credential_id": b64u_encode(credential_id),
+                    "public_key": b64u_encode(public_key),
+                    "sign_count": int(sign_count),
+                    "label": label,
+                    "secret": dict(secret),
+                }
+            )
+            self._save(state)
 
     def update_sign_count(self, credential_id: bytes, sign_count: int) -> None:
+        """Store a passkey's new signature counter, refusing one that did not advance.
+
+        Check and write happen under one lock, so of two assertions racing with
+        the same counter (a cloned or replayed key) only one can succeed.
+        Authenticators without a counter always report 0, which is allowed.
+        """
         with self._lock:
-            record = self._find(credential_id)
-            if record is None:
-                raise VaultError("unknown credential")
-            previous = int(record["sign_count"])
-            new_count = int(sign_count)
-            # Reject concurrent/rolled-back assertions atomically under the vault lock.
-            if previous > 0 and new_count <= previous:
+            state = self._draft()
+            record = self._find(state, credential_id)
+            previous, new_count = int(record["sign_count"]), int(sign_count)
+            if previous == new_count == 0:
+                return
+            if new_count <= previous:
                 raise VaultError("passkey sign count did not advance")
             record["sign_count"] = new_count
-            try:
-                self._save()
-            except VaultError:
-                record["sign_count"] = previous
-                raise
+            self._save(state)
 
     # ---------------------------------------------------------------- secrets
 
@@ -279,12 +258,9 @@ class Vault:
         """
         with self._lock:
             if not self._state.get("prf_salt"):
-                self._state["prf_salt"] = b64u_encode(secrets.token_bytes(PRF_SALT_BYTES))
-                try:
-                    self._save()
-                except VaultError:
-                    self._state["prf_salt"] = None
-                    raise
+                state = self._draft()
+                state["prf_salt"] = b64u_encode(secrets.token_bytes(PRF_SALT_BYTES))
+                self._save(state)
             return b64u_decode(self._state["prf_salt"])
 
     def stored_prf_salt(self) -> bytes | None:
@@ -294,21 +270,14 @@ class Vault:
             return b64u_decode(salt) if salt else None
 
     @staticmethod
-    def prf_record(ciphertext: str, iv: str, salt: str) -> dict[str, str]:
+    def seal_prf(ciphertext: str, iv: str) -> dict[str, str]:
         """Validate a browser-encrypted secret and return its storable record."""
-        raw_ct, raw_iv, raw_salt = b64u_decode(ciphertext), b64u_decode(iv), b64u_decode(salt)
+        raw_ct, raw_iv = b64u_decode(ciphertext), b64u_decode(iv)
         if len(raw_iv) != IV_BYTES:
             raise VaultError("encrypted_secret.iv must be 12 bytes")
-        if len(raw_salt) != PRF_SALT_BYTES:
-            raise VaultError("encrypted_secret.salt must be 32 bytes")
         if not GCM_TAG_BYTES < len(raw_ct) <= MAX_SECRET_BYTES + GCM_TAG_BYTES:
             raise VaultError("encrypted_secret.ciphertext has an invalid length")
-        return {
-            "mode": MODE_PRF,
-            "ciphertext": b64u_encode(raw_ct),
-            "iv": b64u_encode(raw_iv),
-            "salt": b64u_encode(raw_salt),
-        }
+        return {"mode": MODE_PRF, "ciphertext": b64u_encode(raw_ct), "iv": b64u_encode(raw_iv)}
 
     def _local_key(self, *, create: bool) -> bytes:
         try:
@@ -348,10 +317,7 @@ class Vault:
         this exact credential first.
         """
         with self._lock:
-            record = self._find(credential_id)
-            if record is None:
-                raise VaultError("unknown credential")
-            secret = dict(record["secret"])
+            secret = self._find(self._state, credential_id)["secret"]
             if secret["mode"] == MODE_PRF:
                 if prf_output is None:
                     raise VaultError("this passkey needs its PRF output to unlock")
@@ -360,12 +326,10 @@ class Vault:
                 key, aad = prf_output, None
             else:
                 key, aad = self._local_key(create=False), credential_id
+            iv, ciphertext = secret.get("iv"), secret.get("ciphertext")
         try:
-            data = AESGCM(key).decrypt(
-                b64u_decode(secret["iv"]), b64u_decode(secret["ciphertext"]), aad
-            )
-            return data.decode("utf-8")
-        except (InvalidTag, UnicodeDecodeError, KeyError) as exc:
+            return AESGCM(key).decrypt(b64u_decode(iv), b64u_decode(ciphertext), aad).decode()
+        except (InvalidTag, ValueError, VaultError) as exc:
             raise VaultError("could not decrypt the stored secret") from exc
 
     # -------------------------------------------------------------- bootstrap
@@ -398,12 +362,9 @@ class Vault:
         """Constant-time check of ``candidate`` against the pending token."""
         with self._lock:
             expected = self._read_bootstrap()
-        supplied = (candidate or "").strip().encode("utf-8")
         if expected is None:
-            # Still burn a comparison so "no token" and "wrong token" look alike.
-            secrets.compare_digest(supplied, secrets.token_bytes(32))
             return False
-        return secrets.compare_digest(supplied, expected.encode("utf-8"))
+        return secrets.compare_digest(candidate.strip().encode("utf-8"), expected.encode("utf-8"))
 
     def consume_bootstrap_token(self, candidate: str) -> bool:
         """Verify and delete the token in one step. True only for the winner."""
@@ -419,30 +380,14 @@ class Vault:
             return True
 
 
-def main(argv: list[str] | None = None) -> int:
+def main() -> int:
     """``python -m pikey.vault new-token`` prints a fresh single-use bootstrap token."""
     parser = argparse.ArgumentParser(prog="python -m pikey.vault", description=main.__doc__)
-    parser.add_argument("command", choices=["new-token", "status"])
-    parser.add_argument(
-        "--data-dir", default=None, help=f"default: $PIKEY_DATA_DIR or {DEFAULT_DATA_DIR}"
-    )
-    args = parser.parse_args(argv)
+    parser.add_argument("command", choices=["new-token"])
+    parser.parse_args()
     try:
-        vault = Vault(args.data_dir)
-        if args.command == "new-token":
-            # Printing here is the operator's explicit request, not logging.
-            print(vault.create_bootstrap_token())
-        else:
-            print(
-                json.dumps(
-                    {
-                        "data_dir": str(vault.data_dir),
-                        "passkey_count": vault.passkey_count,
-                        "vault_mode": vault.vault_mode,
-                        "bootstrap_token_pending": vault.has_bootstrap_token,
-                    }
-                )
-            )
+        # Printing here is the operator's explicit request, not logging.
+        print(Vault().create_bootstrap_token())
     except VaultError as exc:
         print(f"pikey: {exc}", file=sys.stderr)
         return 1

@@ -6,7 +6,6 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from threading import Lock
 
 
 class HIDError(RuntimeError):
@@ -29,16 +28,13 @@ for start, plain, shifted in (
 _SPECIAL = {
     "enter": (0, 0x28),
     "escape": (0, 0x29),
-    "backspace": (0, 0x2A),
     "tab": (0, 0x2B),
     "space": (0, 0x2C),
-    "right": (0, 0x4F),
     "left": (0, 0x50),
-    "down": (0, 0x51),
-    "up": (0, 0x52),
+    "right": (0, 0x4F),
     "lock": (0x01 | 0x08, 0x14),  # Left Control + Left GUI + Q
 }
-_BUTTONS = {"left": 1, "right": 2, "middle": 4}
+SPECIAL_KEYS: tuple[str, ...] = tuple(_SPECIAL)
 
 
 @contextmanager
@@ -74,12 +70,13 @@ class HIDDevice:
         mouse_path: str | Path = "/dev/hidg1",
         key_delay: float = 0.025,
         dry_run: bool = False,
+        wake_delay: float = 0.8,
     ):
         self.kbd_path = Path(kbd_path)
         self.mouse_path = Path(mouse_path)
         self.key_delay = key_delay
         self.dry_run = dry_run
-        self._lock = Lock()
+        self.wake_delay = 0.0 if dry_run else wake_delay
 
     def is_ready(self) -> bool:
         return self.dry_run or os.access(self.kbd_path, os.W_OK)
@@ -95,16 +92,17 @@ class HIDDevice:
     def wake(self) -> None:
         if self.dry_run:
             return
-        with self._lock:
-            if self.mouse_path.exists():
-                try:
-                    with _device(self.mouse_path) as fd:
-                        _write(fd, bytes((0, 1, 0, 0)))
-                        _write(fd, bytes((0, 255, 0, 0)))
-                except HIDError:
-                    pass  # The optional mouse must never prevent the keyboard wake.
-            with _device(self.kbd_path) as fd:
-                self._tap(fd, _SHIFT, 0)
+        if self.mouse_path.exists():
+            try:
+                with _device(self.mouse_path) as fd:
+                    _write(fd, bytes((0, 1, 0, 0)))
+                    _write(fd, bytes((0, 255, 0, 0)))
+            except HIDError:
+                pass  # The optional mouse must never prevent the keyboard wake.
+        with _device(self.kbd_path) as fd:
+            self._tap(fd, _SHIFT, 0)
+        if self.wake_delay > 0:
+            time.sleep(self.wake_delay)
 
     def type_text(self, text: str, press_enter: bool = True) -> None:
         # Validate the entire input before emitting even the first report.
@@ -112,7 +110,7 @@ class HIDDevice:
             raise HIDError("Only printable US ASCII characters are supported")
         if self.dry_run or (not text and not press_enter):
             return
-        with self._lock, _device(self.kbd_path) as fd:
+        with _device(self.kbd_path) as fd:
             for char in text:
                 self._tap(fd, *_KEYS[char])
             if press_enter:
@@ -122,22 +120,5 @@ class HIDDevice:
         if name not in _SPECIAL:
             raise HIDError("Unsupported special key")
         if not self.dry_run:
-            with self._lock, _device(self.kbd_path) as fd:
+            with _device(self.kbd_path) as fd:
                 self._tap(fd, *_SPECIAL[name])
-
-    def mouse_click(self, dx: int = 0, dy: int = 0, button: str = "left") -> None:
-        if button not in _BUTTONS:
-            raise HIDError("Unsupported mouse button")
-        if self.dry_run:
-            return
-        with self._lock, _device(self.mouse_path) as fd:
-            try:
-                while dx or dy:
-                    x, y = max(-127, min(127, dx)), max(-127, min(127, dy))
-                    _write(fd, bytes((0, x & 255, y & 255, 0)))
-                    dx -= x
-                    dy -= y
-                _write(fd, bytes((_BUTTONS[button], 0, 0, 0)))
-                time.sleep(self.key_delay)
-            finally:
-                _write(fd, bytes(4))

@@ -18,12 +18,8 @@ if ! awk '
 ' "$boot"; then
     printf '\n[all]\ndtoverlay=dwc2\n' >> "$boot"
 fi
-touch /etc/modules
-for module in dwc2 libcomposite; do
-    if ! grep -Eq "^[[:space:]]*$module([[:space:]]|$)" /etc/modules; then
-        printf '\n%s\n' "$module" >> /etc/modules
-    fi
-done
+mkdir -p /etc/modules-load.d
+printf '%s\n' dwc2 libcomposite > /etc/modules-load.d/pikey.conf
 
 getent group pikey >/dev/null || groupadd --system pikey
 if ! id pikey >/dev/null 2>&1; then
@@ -40,7 +36,6 @@ if [[ ! -e /etc/pikey/pikey.env ]]; then
     install -m 0600 /dev/null /etc/pikey/pikey.env
     cat > /etc/pikey/pikey.env <<'ENV'
 # PIKEY_ORIGIN=https://your-pi.example.com
-# PIKEY_RP_ID=your-pi.example.com
 ENV
 fi
 python3 -m venv /opt/pikey/.venv
@@ -52,28 +47,17 @@ systemctl enable pikey-gadget.service pikey.service
 
 # Keep a separate installation marker so consuming the token cannot re-enable enrollment.
 if [[ ! -e /etc/pikey/.bootstrap-issued ]]; then
-    runuser -u pikey -- python3 -I - <<'PY'
-import os
-import secrets
-from pathlib import Path
-
-os.umask(0o077)
-path = Path("/var/lib/pikey/bootstrap.token")
-if not path.exists():
-    token = secrets.token_urlsafe(32)
-    with path.open("x") as f:
-        f.write(token + "\n")
-    print("Created one-time enrollment token at /var/lib/pikey/bootstrap.token (0600).")
-    print("Retrieve it directly in your own SSH session: sudo cat /var/lib/pikey/bootstrap.token")
-PY
+    if [[ ! -e /var/lib/pikey/bootstrap.token ]]; then
+        runuser -u pikey -- /opt/pikey/.venv/bin/python -m pikey.vault new-token >/dev/null
+    fi
+    echo "Retrieve the token directly in your own SSH session: sudo cat /var/lib/pikey/bootstrap.token"
     touch /etc/pikey/.bootstrap-issued
 fi
 
 cat <<'NEXT'
 With Tailscale installed and connected, run:
   sudo tailscale serve --bg http://127.0.0.1:8787
-Set PIKEY_ORIGIN to the HTTPS origin in /etc/pikey/pikey.env (PIKEY_RP_ID derives
-automatically from the hostname), then run:
+Set PIKEY_ORIGIN to the HTTPS origin in /etc/pikey/pikey.env, then run:
   sudo reboot
 
 Optional, only after enrollment and testing:

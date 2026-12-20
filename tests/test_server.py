@@ -26,9 +26,10 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pikey.hid import HIDError
+from pikey import server
+from pikey.hid import SPECIAL_KEYS, HIDDevice, HIDError
 from pikey.server import create_app
-from pikey.vault import Vault, b64u_decode, b64u_encode
+from pikey.vault import Vault, VaultError, b64u_decode, b64u_encode
 
 ORIGIN = "https://pikey.example.ts.net"
 RP_ID = "pikey.example.ts.net"
@@ -125,11 +126,11 @@ class SoftAuthenticator:
             }
         )
 
-    def seal(self, plaintext: str, salt: str) -> dict:
+    def seal(self, plaintext: str) -> dict:
         """What the browser does in PRF mode: AES-256-GCM keyed by raw PRF output."""
         iv = os.urandom(12)
         ciphertext = AESGCM(self.prf_key).encrypt(iv, plaintext.encode(), None)
-        return {"ciphertext": b64u_encode(ciphertext), "iv": b64u_encode(iv), "salt": salt}
+        return {"ciphertext": b64u_encode(ciphertext), "iv": b64u_encode(iv)}
 
 
 class Env:
@@ -138,7 +139,7 @@ class Env:
     def __init__(self, data_dir: Path) -> None:
         self.data_dir = data_dir
         self.hid = FakeHID()
-        self.app = create_app(data_dir=data_dir, hid=self.hid, rp_id=RP_ID, origin=ORIGIN)
+        self.app = create_app(data_dir=data_dir, hid=self.hid, origin=ORIGIN)
         self.client = TestClient(self.app, headers={"Origin": ORIGIN})
         self.vault: Vault = self.app.state.vault
         self.bodies: list[str] = []
@@ -163,7 +164,7 @@ class Env:
         data = response.json()
         body = {"bootstrap_token": token, "credential": authenticator.create(data["options"])}
         if mode == "prf":
-            body["encrypted_secret"] = authenticator.seal(PASSWORD, data["prf_salt"])
+            body["encrypted_secret"] = authenticator.seal(PASSWORD)
         else:
             body["plaintext_secret"] = PASSWORD
         return self.post("/api/register/verify", body)
@@ -196,6 +197,7 @@ def test_status_unconfigured(env: Env):
         "passkey_count": 0,
         "vault_mode": None,
         "hid_ready": True,
+        "has_bootstrap_token": False,
         "rp_id": RP_ID,
         "origin": ORIGIN,
         "locked_out": False,
@@ -226,7 +228,6 @@ def test_index_and_security_headers(env: Env):
 
 
 def test_rp_id_derived_from_origin(tmp_path: Path, monkeypatch):
-    monkeypatch.delenv("PIKEY_RP_ID", raising=False)
     monkeypatch.setenv("PIKEY_ORIGIN", "http://localhost:8787/")
     app = create_app(data_dir=tmp_path, hid=FakeHID())
     status = TestClient(app).get("/api/status").json()
@@ -234,16 +235,16 @@ def test_rp_id_derived_from_origin(tmp_path: Path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("origin", "rp_id"),
+    "origin",
     [
-        ("http://pikey.example.ts.net", None),  # http only allowed on loopback
-        ("https://pikey.example.ts.net/app", None),  # not a bare origin
-        ("https://pikey.example.ts.net", "other.example"),  # rp id unrelated to host
+        "http://pikey.example.ts.net",  # http only allowed on loopback
+        "https://pikey.example.ts.net/app",  # not a bare origin
+        "pikey.example.ts.net",  # no scheme
     ],
 )
-def test_bad_origin_config_rejected(tmp_path: Path, origin, rp_id):
+def test_bad_origin_config_rejected(tmp_path: Path, origin):
     with pytest.raises(ValueError):
-        create_app(data_dir=tmp_path, hid=FakeHID(), origin=origin, rp_id=rp_id)
+        create_app(data_dir=tmp_path, hid=FakeHID(), origin=origin)
 
 
 # ------------------------------------------------------------------ bootstrap
@@ -305,7 +306,7 @@ def test_registration_requires_exactly_one_secret(env: Env):
     both = {
         **base,
         "plaintext_secret": PASSWORD,
-        "encrypted_secret": authenticator.seal(PASSWORD, data["prf_salt"]),
+        "encrypted_secret": authenticator.seal(PASSWORD),
     }
     assert env.post("/api/register/verify", both).status_code == 400
     assert (
@@ -344,11 +345,12 @@ def test_local_mode_roundtrip(env: Env):
     assert env.hid.calls == [("wake",), ("type", PASSWORD, True)]
 
 
-def test_unlock_flags_and_persistence(env: Env, tmp_path: Path):
+def test_unlock_always_wakes_and_presses_enter(env: Env):
     authenticator = SoftAuthenticator()
     env.register(authenticator)
+    # The old opt-out flags are gone; sending them changes nothing.
     assert env.unlock(authenticator, wake=False, press_enter=False).status_code == 200
-    assert env.hid.calls == [("type", PASSWORD, False)]
+    assert env.hid.calls == [("wake",), ("type", PASSWORD, True)]
 
     # A fresh process over the same data dir still unlocks, with the stored counter.
     restarted = Env(env.data_dir)
@@ -429,7 +431,7 @@ def test_prf_registration_validates_ciphertext_shape(env: Env):
     token = env.vault.create_bootstrap_token()
     authenticator = SoftAuthenticator()
     data = env.post("/api/register/options", {"bootstrap_token": token}).json()
-    sealed = authenticator.seal(PASSWORD, data["prf_salt"])
+    sealed = authenticator.seal(PASSWORD)
     sealed["iv"] = b64u_encode(os.urandom(16))
     response = env.post(
         "/api/register/verify",
@@ -529,9 +531,60 @@ def test_sign_count_rollback_rejected(env: Env):
     credential = env.assertion(authenticator, bump=False)  # counter still 2: a clone
     assert env.post("/api/unlock/verify", {"credential": credential}).status_code == 401
     authenticator.counter = 1
-    assert env.unlock(authenticator, wake=False).status_code == 401  # bumps to 2 again
+    assert env.unlock(authenticator).status_code == 401  # bumps to 2 again
     assert env.vault.list_credentials()[0].sign_count == 2
     assert len(env.hid.calls) == 4
+
+
+def test_vault_refuses_a_sign_count_that_does_not_advance(env: Env):
+    # The vault's own check is what stops two racing assertions with one counter.
+    authenticator = SoftAuthenticator()
+    env.register(authenticator)
+    credential_id = authenticator.credential_id
+    env.vault.update_sign_count(credential_id, 0)  # counterless: fine
+    env.vault.update_sign_count(credential_id, 5)
+    for stale in (5, 4, 0):
+        with pytest.raises(VaultError):
+            env.vault.update_sign_count(credential_id, stale)
+    assert Vault(env.data_dir).list_credentials()[0].sign_count == 5
+
+
+def test_sign_count_update_failure_is_401_and_counts_towards_lockout(env: Env, monkeypatch):
+    authenticator = SoftAuthenticator()
+    env.register(authenticator)
+
+    def lost_the_race(credential_id, sign_count):
+        raise VaultError("passkey sign count did not advance")
+
+    monkeypatch.setattr(env.vault, "update_sign_count", lost_the_race)
+    for _ in range(5):
+        response = env.unlock(authenticator)
+        assert response.status_code == 401
+        assert set(response.json()) == {"detail"}
+    assert env.hid.calls == []
+    assert env.status()["locked_out"] is True
+
+
+def test_failed_vault_write_keeps_the_old_state(env: Env, monkeypatch):
+    authenticator = SoftAuthenticator()
+    env.register(authenticator)
+
+    def disk_full(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("pikey.vault._write_private", disk_full)
+    assert env.unlock(authenticator).status_code == 401
+    with pytest.raises(VaultError):
+        env.vault.add_credential(
+            credential_id=b"x" * 32,
+            public_key=b"k",
+            sign_count=0,
+            label="x",
+            secret={"mode": "prf"},
+        )
+    assert env.status()["passkey_count"] == 1
+    assert env.vault.list_credentials()[0].sign_count == 0
+    assert env.hid.calls == []
 
 
 def test_counterless_passkeys_are_allowed(env: Env):
@@ -553,6 +606,7 @@ def test_origin_header_enforced_on_mutating_api(env: Env):
     ):
         response = env.client.post("/api/unlock/options", json={}, headers=headers)
         assert response.status_code == 403
+        assert response.json() == {"detail": "invalid origin"}
         assert response.headers["cache-control"] == "no-store"
     bare = TestClient(env.app)  # no Origin header at all
     assert bare.post("/api/unlock/options", json={}).status_code == 403
@@ -598,7 +652,8 @@ def test_lockout_after_five_failures(env: Env):
     for path in ("/api/unlock/options", "/api/key/options"):
         blocked = env.post(path)
         assert blocked.status_code == 429
-        assert int(blocked.headers["retry-after"]) > 0
+        assert 0 < int(blocked.headers["retry-after"]) <= 300
+        assert blocked.json() == {"detail": "too many failed attempts; try again later"}
     # Even a genuine assertion for a still-pending challenge is refused while locked out.
     assert env.post("/api/unlock/verify", {"credential": {"response": {}}}).status_code == 429
     assert env.post("/api/register/options", {"bootstrap_token": "x" * 20}).status_code == 429
@@ -636,7 +691,7 @@ def test_success_clears_failure_count(env: Env):
 # ------------------------------------------------------------------------ keys
 
 
-@pytest.mark.parametrize("key", ["enter", "escape", "tab", "space", "lock"])
+@pytest.mark.parametrize("key", ["enter", "escape", "tab", "space", "left", "right", "lock"])
 def test_key_verify_sends_allowed_keys(env: Env, key: str):
     authenticator = SoftAuthenticator()
     env.register(authenticator)
@@ -647,7 +702,9 @@ def test_key_verify_sends_allowed_keys(env: Env, key: str):
     assert env.hid.calls == [("key", key)]
 
 
-@pytest.mark.parametrize("key", ["delete", "ENTER", "", "f1", "enter; rm -rf /", "backspace"])
+@pytest.mark.parametrize(
+    "key", ["delete", "ENTER", "", "f1", "enter; rm -rf /", "backspace", "up", "down"]
+)
 def test_key_verify_rejects_unknown_keys(env: Env, key: str):
     authenticator = SoftAuthenticator()
     env.register(authenticator)
@@ -669,11 +726,9 @@ def test_key_verify_requires_valid_passkey(env: Env):
 
 
 def test_real_hid_device_supports_every_allowed_key():
-    from pikey.hid import HIDDevice
-    from pikey.server import ALLOWED_KEYS
-
+    assert SPECIAL_KEYS == ("enter", "escape", "tab", "space", "left", "right", "lock")
     device = HIDDevice(dry_run=True)
-    for key in ALLOWED_KEYS:
+    for key in SPECIAL_KEYS:
         device.send_special_key(key)
     device.wake()
     device.type_text(PASSWORD, press_enter=True)
@@ -710,7 +765,7 @@ def test_no_secret_leaks_in_responses_or_logs(env: Env, caplog, mode: str):
         {"bootstrap_token": token, "credential": "not-an-object", "plaintext_secret": PASSWORD},
     )
     assert invalid.status_code == 422
-    assert invalid.json()["fields"] == ["credential"]
+    assert invalid.json() == {"detail": "invalid request body"}
     env.post("/api/unlock/verify", {"credential": [PASSWORD], "prf_output_b64": prf_b64})
     env.status()
 

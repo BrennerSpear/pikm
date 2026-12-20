@@ -40,31 +40,12 @@
       padding: 24px;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
     }
-    .top {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 18px;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 999px;
-      background: var(--muted);
-    }
+    .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .dot { width: 10px; height: 10px; border-radius: 999px; background: var(--muted); }
     .dot.ok { background: var(--accent); box-shadow: 0 0 10px rgba(110, 192, 130, 0.6); }
     .dot.err { background: var(--danger); }
-    h1 {
-      margin: 0;
-      font-size: 20px;
-      font-weight: 600;
-      letter-spacing: -0.02em;
-    }
+    h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
     .badge {
       font-family: ui-monospace, SFMono-Regular, "IBM Plex Mono", monospace;
       font-size: 11px;
@@ -74,12 +55,7 @@
       padding: 4px 8px;
       border-radius: 999px;
     }
-    .status-line {
-      font-size: 13px;
-      color: var(--muted);
-      margin: 0 0 18px;
-      line-height: 1.45;
-    }
+    .status-line { font-size: 13px; color: var(--muted); margin: 0 0 18px; line-height: 1.45; }
     .well {
       background: var(--well);
       border: 1px solid var(--border);
@@ -122,45 +98,16 @@
     }
     button:active { transform: translateY(1px); }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .primary {
-      background: var(--accent-bg);
-      border-color: var(--accent);
-      color: var(--accent);
-      padding: 16px;
-      font-size: 16px;
-    }
+    .primary { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); padding: 16px; font-size: 16px; }
     .primary:hover:not(:disabled) { background: #193121; }
-    .keys-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
-      margin-top: 12px;
-    }
-    .keys-grid button {
-      padding: 10px 8px;
-      font-size: 13px;
-      font-weight: 500;
-    }
-    .keys-grid .lock-btn {
-      grid-column: span 3;
-      color: var(--warn);
-    }
-    .msg {
-      margin-top: 14px;
-      font-size: 13px;
-      min-height: 20px;
-      line-height: 1.4;
-      color: var(--muted);
-    }
+    .keys-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+    .keys-grid button { padding: 10px 8px; font-size: 13px; font-weight: 500; }
+    .keys-grid .lock-btn { grid-column: span 3; color: var(--warn); }
+    .msg { margin-top: 14px; font-size: 13px; min-height: 20px; line-height: 1.4; color: var(--muted); }
     .msg.ok { color: var(--accent); }
     .msg.err { color: var(--danger); }
     .hidden { display: none; }
-    .hint {
-      font-size: 12px;
-      color: var(--muted);
-      margin: 8px 0 0;
-      line-height: 1.4;
-    }
+    .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; line-height: 1.4; }
   </style>
 </head>
 <body>
@@ -178,16 +125,16 @@
     <section id="setupView" class="hidden">
       <div class="well">
         <label for="bootstrapToken">One-Time Bootstrap Token</label>
-        <input id="bootstrapToken" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste token from sudo cat /var/lib/pikey/bootstrap.token" />
+        <input id="bootstrapToken" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="sudo cat /var/lib/pikey/bootstrap.token" />
 
         <label for="macPassword">Mac Login Password</label>
-        <input id="macPassword" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Entered directly to Pi — never in chat" />
+        <input id="macPassword" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Your Mac login password" />
 
         <label for="keyLabel">Passkey Label</label>
         <input id="keyLabel" type="text" value="My Phone" />
 
         <p class="hint">
-          Your browser will prompt for Face ID / Touch ID to bind a Passkey. On browsers supporting WebAuthn PRF, your password is encrypted client-side so the Pi never stores the decryption key on disk. Printable US ASCII characters only.
+          Your browser will prompt for Face ID / Touch ID to bind a Passkey. On browsers supporting WebAuthn PRF, your password is encrypted client-side so the Pi never stores the decryption key on disk. Printable US ASCII only.
         </p>
       </div>
       <button id="registerBtn" type="button" class="primary">Enroll Passkey &amp; Save</button>
@@ -204,8 +151,9 @@
         <button type="button" data-key="right">Right</button>
         <button type="button" data-key="lock" class="lock-btn">Lock Mac (Ctrl+Cmd+Q)</button>
       </div>
+      <button id="showEnrollBtn" type="button" class="hidden" style="margin-top: 10px; font-size: 13px; color: var(--muted);">Enroll Another Passkey</button>
       <p class="hint">
-        Only tap Unlock when your Mac is at the Lock Screen or FileVault prompt — PiKey types blind into whichever field currently has focus. Add this page to your iPhone Home Screen (Share → Add to Home Screen) for fast access.
+        Only tap Unlock when your Mac is at the Lock Screen or FileVault prompt — PiKey types blind into whichever field currently has focus. Add to your iPhone Home Screen (Share → Add to Home Screen) for fast access.
       </p>
     </section>
 
@@ -213,24 +161,24 @@
   </main>
 
   <script>
-    const b64uToBuf = (s) => {
-      const pad = "=".repeat((4 - (s.length % 4)) % 4);
-      const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + pad);
-      return Uint8Array.from(bin, (c) => c.charCodeAt(0));
-    };
-    const bufToB64u = (buf) => {
-      const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-      let bin = "";
-      for (const b of bytes) bin += String.fromCharCode(b);
-      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    };
-
     const $ = (id) => document.getElementById(id);
     const setMsg = (text, kind = "") => {
       const el = $("msg");
       el.textContent = text;
       el.className = "msg" + (kind ? " " + kind : "");
     };
+
+    const b64uToBuf = (s) => {
+      const pad = "=".repeat((4 - (s.length % 4)) % 4);
+      const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + pad);
+      return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    };
+    const bufToB64u = (buf) => {
+      let bin = "";
+      for (const b of new Uint8Array(buf)) bin += String.fromCharCode(b);
+      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    };
+    const decodeCreds = (list) => (list || []).map((c) => ({ ...c, id: b64uToBuf(c.id) }));
 
     async function api(path, body) {
       const res = await fetch(path, {
@@ -243,76 +191,32 @@
       return data;
     }
 
-    function decodeCreationOptions(opts, prfSaltB64) {
-      const publicKey = {
-        ...opts,
-        challenge: b64uToBuf(opts.challenge),
-        user: { ...opts.user, id: b64uToBuf(opts.user.id) },
-        excludeCredentials: (opts.excludeCredentials || []).map((c) => ({
-          ...c,
-          id: b64uToBuf(c.id),
-        })),
-        extensions: {
-          ...(opts.extensions || {}),
-          prf: { eval: { first: b64uToBuf(prfSaltB64) } },
-        },
-      };
-      return { publicKey };
-    }
-
-    function decodeRequestOptions(opts, prfSaltB64) {
-      const publicKey = {
-        ...opts,
-        challenge: b64uToBuf(opts.challenge),
-        allowCredentials: (opts.allowCredentials || []).map((c) => ({
-          ...c,
-          id: b64uToBuf(c.id),
-        })),
-      };
-      if (prfSaltB64) {
-        publicKey.extensions = {
-          ...(opts.extensions || {}),
-          prf: { eval: { first: b64uToBuf(prfSaltB64) } },
-        };
-      }
-      return { publicKey };
-    }
-
-    function serializeAttestation(cred) {
+    // Serialize explicitly so clientExtensionResults (and any PRF key) are never leaked.
+    function serializeCredential(cred, isAttestation) {
+      const r = cred.response;
       return {
         id: cred.id,
         rawId: bufToB64u(cred.rawId),
         type: cred.type,
-        response: {
-          clientDataJSON: bufToB64u(cred.response.clientDataJSON),
-          attestationObject: bufToB64u(cred.response.attestationObject),
-          transports: cred.response.getTransports ? cred.response.getTransports() : [],
-        },
-      };
-    }
-
-    function serializeAssertion(cred) {
-      return {
-        id: cred.id,
-        rawId: bufToB64u(cred.rawId),
-        type: cred.type,
-        response: {
-          clientDataJSON: bufToB64u(cred.response.clientDataJSON),
-          authenticatorData: bufToB64u(cred.response.authenticatorData),
-          signature: bufToB64u(cred.response.signature),
-          userHandle: cred.response.userHandle ? bufToB64u(cred.response.userHandle) : null,
-        },
+        response: isAttestation
+          ? {
+              clientDataJSON: bufToB64u(r.clientDataJSON),
+              attestationObject: bufToB64u(r.attestationObject),
+              transports: r.getTransports ? r.getTransports() : [],
+            }
+          : {
+              clientDataJSON: bufToB64u(r.clientDataJSON),
+              authenticatorData: bufToB64u(r.authenticatorData),
+              signature: bufToB64u(r.signature),
+              userHandle: r.userHandle ? bufToB64u(r.userHandle) : null,
+            },
       };
     }
 
     async function encryptWithPrf(prfBytes, plaintext) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const key = await crypto.subtle.importKey("raw", prfBytes, "AES-GCM", false, ["encrypt"]);
-      const enc = await crypto.subtle.encrypt(
-        { name: "AES-GCM", iv },
-        key,
-        new TextEncoder().encode(plaintext)
-      );
+      const enc = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext));
       return { ciphertext: bufToB64u(enc), iv: bufToB64u(iv) };
     }
 
@@ -330,6 +234,7 @@
           : "Enroll your phone's Passkey once using the bootstrap token from your Pi terminal.";
         $("setupView").classList.toggle("hidden", s.configured);
         $("unlockView").classList.toggle("hidden", !s.configured);
+        $("showEnrollBtn").classList.toggle("hidden", !(s.configured && s.has_bootstrap_token));
         if (s.locked_out) setMsg("Temporarily locked out after failed attempts. Try again shortly.", "err");
       } catch (err) {
         $("hidDot").className = "dot err";
@@ -338,124 +243,109 @@
       }
     }
 
-    $("registerBtn").addEventListener("click", async () => {
+    async function runBusy(btn, pendingText, fn) {
+      btn.disabled = true;
+      setMsg(pendingText);
+      try {
+        await fn();
+      } catch (err) {
+        setMsg(err.message, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    $("registerBtn").addEventListener("click", () => runBusy($("registerBtn"), "Prompting for Passkey…", async () => {
       const token = $("bootstrapToken").value.trim();
       const password = $("macPassword").value;
       const label = $("keyLabel").value.trim() || "Passkey";
-      if (!token || !password) {
-        setMsg("Enter both the bootstrap token and your Mac password.", "err");
-        return;
-      }
+      if (!token || !password) throw new Error("Enter both the bootstrap token and your Mac password.");
       if (!/^[\x20-\x7e]+$/.test(password)) {
-        setMsg("Password must use printable US ASCII characters (0x20–0x7E) for US QWERTY USB HID typing.", "err");
-        return;
+        throw new Error("Password must use printable US ASCII characters (0x20–0x7E) for US QWERTY USB HID typing.");
       }
-      $("registerBtn").disabled = true;
-      setMsg("Prompting for Passkey…");
-      try {
-        const { options, prf_salt } = await api("/api/register/options", {
-          bootstrap_token: token,
-          label,
+
+      const { options, prf_salt } = await api("/api/register/options", { bootstrap_token: token, label });
+      const saltBuf = b64uToBuf(prf_salt);
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          ...options,
+          challenge: b64uToBuf(options.challenge),
+          user: { ...options.user, id: b64uToBuf(options.user.id) },
+          excludeCredentials: decodeCreds(options.excludeCredentials),
+          extensions: { ...(options.extensions || {}), prf: { eval: { first: saltBuf } } },
+        },
+      });
+      const ext = cred.getClientExtensionResults?.() || {};
+      let prfFirst = ext?.prf?.results?.first;
+
+      // Apple Passkeys and many authenticators return { prf: { enabled: true } } on create()
+      // and only emit results.first on a subsequent get().
+      if (!prfFirst && ext?.prf?.enabled) {
+        setMsg("Tap Face ID / Passkey once more to derive the encryption key…");
+        const prfCred = await navigator.credentials.get({
+          publicKey: {
+            challenge: crypto.getRandomValues(new Uint8Array(32)),
+            rpId: options.rp.id,
+            allowCredentials: [{ id: cred.rawId, type: "public-key" }],
+            userVerification: "required",
+            extensions: { prf: { eval: { first: saltBuf } } },
+          },
         });
-        const cred = await navigator.credentials.create(decodeCreationOptions(options, prf_salt));
-        const ext = cred.getClientExtensionResults ? cred.getClientExtensionResults() : {};
-        let prfFirst = ext?.prf?.results?.first;
-
-        // Many authenticators (including Apple Passkeys) return { prf: { enabled: true } }
-        // on create() and only emit results.first on a subsequent get().
-        if (!prfFirst && ext?.prf?.enabled) {
-          setMsg("Tap Face ID / Passkey once more to derive the encryption key…");
-          const getChallenge = crypto.getRandomValues(new Uint8Array(32));
-          const prfCred = await navigator.credentials.get({
-            publicKey: {
-              challenge: getChallenge,
-              rpId: options.rp.id,
-              allowCredentials: [{ id: cred.rawId, type: "public-key" }],
-              userVerification: "required",
-              extensions: { prf: { eval: { first: b64uToBuf(prf_salt) } } },
-            },
-          });
-          const getExt = prfCred.getClientExtensionResults ? prfCred.getClientExtensionResults() : {};
-          prfFirst = getExt?.prf?.results?.first;
-          if (!prfFirst) {
-            throw new Error("Passkey advertised PRF support, but key derivation did not return a key. Refusing silent downgrade.");
-          }
+        prfFirst = prfCred.getClientExtensionResults?.()?.prf?.results?.first;
+        if (!prfFirst) {
+          throw new Error("Passkey advertised PRF support, but key derivation returned no key. Refusing silent downgrade.");
         }
-
-        const payload = {
-          bootstrap_token: token,
-          label,
-          credential: serializeAttestation(cred),
-        };
-        if (prfFirst) {
-          const sealed = await encryptWithPrf(new Uint8Array(prfFirst), password);
-          payload.encrypted_secret = { ...sealed, salt: prf_salt };
-        } else {
-          const okFallback = window.confirm(
-            "This browser/authenticator does not support WebAuthn PRF. Store the password in PiKey's local encrypted vault (gated by Passkey) instead?"
-          );
-          if (!okFallback) {
-            throw new Error("Enrollment cancelled — local vault fallback declined.");
-          }
-          payload.plaintext_secret = password;
-        }
-
-        const res = await api("/api/register/verify", payload);
-        $("macPassword").value = "";
-        $("bootstrapToken").value = "";
-        setMsg(`Passkey enrolled (${res.vault_mode === "prf" ? "Passkey PRF" : "Local Vault"} mode).`, "ok");
-        await refreshStatus();
-      } catch (err) {
-        setMsg(err.message, "err");
-      } finally {
-        $("registerBtn").disabled = false;
       }
-    });
 
-    $("unlockBtn").addEventListener("click", async () => {
-      $("unlockBtn").disabled = true;
-      setMsg("Waiting for Face ID / Passkey…");
-      try {
-        const { options, prf_salt, vault_mode } = await api("/api/unlock/options", {});
-        const cred = await navigator.credentials.get(
-          decodeRequestOptions(options, vault_mode === "prf" ? prf_salt : null)
-        );
-        const ext = cred.getClientExtensionResults ? cred.getClientExtensionResults() : {};
-        const prfFirst = ext?.prf?.results?.first;
-        const body = {
-          credential: serializeAssertion(cred),
-          wake: true,
-          press_enter: true,
-        };
-        if (prfFirst) {
-          body.prf_output_b64 = bufToB64u(new Uint8Array(prfFirst));
+      const payload = { bootstrap_token: token, label, credential: serializeCredential(cred, true) };
+      if (prfFirst) {
+        payload.encrypted_secret = await encryptWithPrf(new Uint8Array(prfFirst), password);
+      } else {
+        if (!window.confirm("This browser does not support WebAuthn PRF. Store the password in PiKey's local encrypted vault (gated by Passkey) instead?")) {
+          throw new Error("Enrollment cancelled — local vault fallback declined.");
         }
-        await api("/api/unlock/verify", body);
-        setMsg("Keystrokes sent via USB HID.", "ok");
-      } catch (err) {
-        setMsg(err.message, "err");
-      } finally {
-        $("unlockBtn").disabled = false;
+        payload.plaintext_secret = password;
       }
-    });
 
-    for (const btn of document.querySelectorAll("[data-key]")) {
-      btn.addEventListener("click", async () => {
-        const key = btn.dataset.key;
-        btn.disabled = true;
-        setMsg(`Verify Passkey to send ${key}…`);
-        try {
-          const { options } = await api("/api/key/options", {});
-          const cred = await navigator.credentials.get(decodeRequestOptions(options, null));
-          await api("/api/key/verify", { credential: serializeAssertion(cred), key });
-          setMsg(`Sent hardware key: ${key}.`, "ok");
-        } catch (err) {
-          setMsg(err.message, "err");
-        } finally {
-          btn.disabled = false;
+      const res = await api("/api/register/verify", payload);
+      $("macPassword").value = "";
+      $("bootstrapToken").value = "";
+      setMsg(`Passkey enrolled (${res.vault_mode === "prf" ? "Passkey PRF" : "Local Vault"} mode).`, "ok");
+      await refreshStatus();
+    }));
+
+    async function authenticate(btn, action, key = null) {
+      const pending = key ? `Verify Passkey to send ${key}…` : "Waiting for Face ID / Passkey…";
+      await runBusy(btn, pending, async () => {
+        const { options, prf_salt, vault_mode } = await api(`/api/${action}/options`, {});
+        const publicKey = {
+          ...options,
+          challenge: b64uToBuf(options.challenge),
+          allowCredentials: decodeCreds(options.allowCredentials),
+        };
+        if (action === "unlock" && vault_mode === "prf" && prf_salt) {
+          publicKey.extensions = { ...(options.extensions || {}), prf: { eval: { first: b64uToBuf(prf_salt) } } };
         }
+        const cred = await navigator.credentials.get({ publicKey });
+        const prfFirst = cred.getClientExtensionResults?.()?.prf?.results?.first;
+        const body = { credential: serializeCredential(cred, false) };
+        if (key) body.key = key;
+        if (action === "unlock" && prfFirst) body.prf_output_b64 = bufToB64u(prfFirst);
+
+        await api(`/api/${action}/verify`, body);
+        setMsg(key ? `Sent hardware key: ${key}.` : "Keystrokes sent via USB HID.", "ok");
       });
     }
+
+    $("unlockBtn").addEventListener("click", () => authenticate($("unlockBtn"), "unlock"));
+    for (const btn of document.querySelectorAll("[data-key]")) {
+      btn.addEventListener("click", () => authenticate(btn, "key", btn.dataset.key));
+    }
+
+    $("showEnrollBtn").addEventListener("click", () => {
+      $("setupView").classList.remove("hidden");
+      $("showEnrollBtn").classList.add("hidden");
+    });
 
     refreshStatus();
   </script>

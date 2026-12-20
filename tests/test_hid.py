@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from pikey import hid
-from pikey.hid import HIDDevice, HIDError
+from pikey.hid import SPECIAL_KEYS, HIDDevice, HIDError
 
 
 @pytest.fixture
@@ -64,13 +64,10 @@ def test_reject_before_writing(device, invalid, capsys, caplog):
     [
         ("enter", 40),
         ("escape", 41),
-        ("backspace", 42),
         ("tab", 43),
         ("space", 44),
         ("right", 79),
         ("left", 80),
-        ("down", 81),
-        ("up", 82),
         ("lock", 20),
     ],
 )
@@ -80,26 +77,36 @@ def test_special(device, name, code):
 
 
 @pytest.mark.parametrize("mouse", [True, False])
-def test_wake(device, mouse):
+def test_wake(device, mouse, monkeypatch):
+    delays = []
+    monkeypatch.setattr(hid.time, "sleep", delays.append)
     if not mouse:
         device.mouse_path.unlink()
     device.wake()
+    assert delays == [0, 0, 0.8]
     assert device.kbd_path.read_bytes() == key(0, 2)
     if mouse:
         assert device.mouse_path.read_bytes() == bytes([0, 1, 0, 0, 0, 255, 0, 0])
 
 
-@pytest.mark.parametrize("button, mask", [("left", 1), ("right", 2), ("middle", 4)])
-def test_move_before_click(device, button, mask):
-    device.mouse_click(-255, 128, button)
-    assert device.mouse_path.read_bytes() == bytes(
-        [0, 129, 127, 0, 0, 129, 1, 0, 0, 255, 0, 0, mask, 0, 0, 0]
-    ) + bytes(4)
+def test_special_keys(device):
+    assert SPECIAL_KEYS == ("enter", "escape", "tab", "space", "left", "right", "lock")
+    for name in ("backspace", "up", "down"):
+        with pytest.raises(HIDError, match="Unsupported special key"):
+            device.send_special_key(name)
+    assert device.kbd_path.read_bytes() == b""
 
 
-@pytest.mark.parametrize("size", [4, 8])
+@pytest.mark.parametrize("delay", [0, 0.35])
+def test_custom_wake_delay(device, delay, monkeypatch):
+    delays = []
+    monkeypatch.setattr(hid.time, "sleep", delays.append)
+    HIDDevice(device.kbd_path, device.mouse_path, key_delay=0, wake_delay=delay).wake()
+    assert delays == [0, 0] + ([delay] if delay else [])
+
+
 @pytest.mark.parametrize("short", [True, False])
-def test_release_on_failed_press(device, monkeypatch, size, short):
+def test_release_on_failed_press(device, monkeypatch, short):
     reports = []
 
     def fail_once(fd, report):
@@ -112,34 +119,31 @@ def test_release_on_failed_press(device, monkeypatch, size, short):
 
     monkeypatch.setattr(hid.os, "write", fail_once)
     with pytest.raises(HIDError) as error:
-        if size == 4:
-            device.mouse_click()
-        else:
-            device.type_text("private-prefix")
+        device.type_text("private-prefix")
     assert "private-prefix" not in str(error.value)
     assert len(reports) == 2
-    assert reports[-1] == bytes(size)
+    assert reports[-1] == bytes(8)
 
 
-def test_ready_and_dry_run(device):
+def test_ready_and_dry_run(device, monkeypatch):
     assert device.is_ready()
     device.kbd_path.unlink()
     device.mouse_path.unlink()
     assert not device.is_ready()
     with pytest.raises(HIDError):
         device.type_text("a")
-    device.dry_run = True
+    device = HIDDevice(device.kbd_path, device.mouse_path, dry_run=True)
+    delays = []
+    monkeypatch.setattr(hid.time, "sleep", delays.append)
     assert device.is_ready()
     device.wake()
     device.type_text("a")
     device.send_special_key("lock")
-    device.mouse_click()
+    assert delays == []
     with pytest.raises(HIDError):
         device.type_text("é")
     with pytest.raises(HIDError):
         device.send_special_key("unknown")
-    with pytest.raises(HIDError):
-        device.mouse_click(button="unknown")
     assert not device.kbd_path.exists() and not device.mouse_path.exists()
 
 

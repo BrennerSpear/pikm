@@ -14,15 +14,16 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 import time
 from collections import OrderedDict, deque
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from fastapi import HTTPException
 from webauthn import (
     generate_authentication_options,
     generate_registration_options,
@@ -54,28 +55,25 @@ PURPOSE_KEY = "key"
 
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
-Clock = Callable[[], float]
 
+class AuthError(HTTPException):
+    """An authentication step failed. FastAPI renders it as ``{"detail": ...}``."""
 
-class AuthError(Exception):
-    """An authentication step failed. ``status_code`` is the HTTP status to return."""
-
-    status_code = 401
-
-    def __init__(self, message: str, status_code: int | None = None) -> None:
-        super().__init__(message)
-        if status_code is not None:
-            self.status_code = status_code
+    def __init__(
+        self, detail: str, status_code: int = 401, headers: dict[str, str] | None = None
+    ) -> None:
+        super().__init__(status_code, detail, headers)
 
 
 class RateLimited(AuthError):
     """Too many recent failures; the caller is locked out."""
 
-    status_code = 429
-
     def __init__(self, retry_after: float) -> None:
-        super().__init__("too many failed attempts; try again later")
-        self.retry_after = max(1, int(retry_after + 0.999))
+        super().__init__(
+            "too many failed attempts; try again later",
+            status_code=429,
+            headers={"Retry-After": str(max(1, math.ceil(retry_after)))},
+        )
 
 
 def normalize_origin(origin: str | None) -> str:
@@ -93,20 +91,10 @@ def normalize_origin(origin: str | None) -> str:
         raise ValueError("PIKEY_ORIGIN must be a bare origin without path, query or credentials")
     if parts.scheme == "http" and host not in _LOOPBACK_HOSTS and not host.endswith(".localhost"):
         raise ValueError("PIKEY_ORIGIN must use https unless the host is localhost")
-    return f"{parts.scheme}://{parts.netloc.lower()}"
-
-
-def resolve_rp_id(rp_id: str | None, origin: str) -> str:
-    """Return the relying-party ID, derived from ``origin``'s host when unset."""
-    host = (urlsplit(origin).hostname or "").lower()
-    value = (rp_id or os.environ.get("PIKEY_RP_ID") or host).strip().lower()
-    if not value:
-        raise ValueError("could not determine PIKEY_RP_ID")
-    if host != value and not host.endswith("." + value):
-        raise ValueError(
-            f"PIKEY_RP_ID {value!r} must equal the PIKEY_ORIGIN host {host!r} or be a parent domain"
-        )
-    return value
+    port = parts.port
+    default_port = 443 if parts.scheme == "https" else 80
+    netloc = host if port is None or port == default_port else f"{host}:{port}"
+    return f"{parts.scheme}://{netloc}"
 
 
 class RateLimiter:
@@ -117,39 +105,34 @@ class RateLimiter:
     trivially reset is worse than none.
     """
 
-    def __init__(
-        self,
-        max_failures: int = MAX_FAILURES,
-        window: float = FAILURE_WINDOW_SECONDS,
-        clock: Clock = time.monotonic,
-    ) -> None:
-        self.max_failures = max_failures
-        self.window = window
-        self.clock = clock
+    def __init__(self) -> None:
+        self.clock = time.monotonic
         self._failures: deque[float] = deque()
         self._lock = threading.Lock()
 
-    def _prune(self) -> None:
-        cutoff = self.clock() - self.window
-        while self._failures and self._failures[0] <= cutoff:
-            self._failures.popleft()
+    def retry_after(self) -> float:
+        """Seconds until the lockout lifts, or 0 when not locked out."""
+        with self._lock:
+            now = self.clock()
+            while self._failures and self._failures[0] <= now - FAILURE_WINDOW_SECONDS:
+                self._failures.popleft()
+            if len(self._failures) < MAX_FAILURES:
+                return 0.0
+            # Free again once fewer than MAX_FAILURES remain inside the window.
+            return self._failures[-MAX_FAILURES] + FAILURE_WINDOW_SECONDS - now
 
     @property
     def locked_out(self) -> bool:
-        with self._lock:
-            self._prune()
-            return len(self._failures) >= self.max_failures
+        return self.retry_after() > 0
 
     def check(self) -> None:
         """Raise :class:`RateLimited` while locked out."""
-        with self._lock:
-            self._prune()
-            if len(self._failures) >= self.max_failures:
-                raise RateLimited(self._failures[0] + self.window - self.clock())
+        wait = self.retry_after()
+        if wait > 0:
+            raise RateLimited(wait)
 
     def record_failure(self) -> None:
         with self._lock:
-            self._prune()
             self._failures.append(self.clock())
 
     def reset(self) -> None:
@@ -167,15 +150,8 @@ class PendingChallenge:
 class ChallengeStore:
     """In-memory, single-use challenges with a short TTL."""
 
-    def __init__(
-        self,
-        ttl: float = CHALLENGE_TTL_SECONDS,
-        max_pending: int = MAX_PENDING_CHALLENGES,
-        clock: Clock = time.monotonic,
-    ) -> None:
-        self.ttl = ttl
-        self.max_pending = max_pending
-        self.clock = clock
+    def __init__(self) -> None:
+        self.clock = time.monotonic
         self._pending: OrderedDict[bytes, PendingChallenge] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -184,9 +160,11 @@ class ChallengeStore:
             now = self.clock()
             for key in [k for k, v in self._pending.items() if v.expires_at <= now]:
                 del self._pending[key]
-            while len(self._pending) >= self.max_pending:
+            while len(self._pending) >= MAX_PENDING_CHALLENGES:
                 self._pending.popitem(last=False)  # evict the oldest
-            self._pending[challenge] = PendingChallenge(purpose, now + self.ttl, data or {})
+            self._pending[challenge] = PendingChallenge(
+                purpose, now + CHALLENGE_TTL_SECONDS, data or {}
+            )
 
     def consume(self, challenge: bytes, purpose: str) -> PendingChallenge:
         """Remove and return the challenge. It is gone even if this call fails."""
@@ -199,10 +177,6 @@ class ChallengeStore:
         if pending.purpose != purpose:
             raise AuthError("challenge was issued for a different action")
         return pending
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._pending)
 
 
 def _challenge_from_credential(credential: dict[str, Any]) -> bytes:
@@ -224,18 +198,13 @@ def _challenge_from_credential(credential: dict[str, Any]) -> bytes:
 class PasskeyAuth:
     """Passkey registration and assertion verification against a :class:`Vault`."""
 
-    def __init__(
-        self,
-        vault: Vault,
-        rp_id: str | None = None,
-        origin: str | None = None,
-        clock: Clock = time.monotonic,
-    ) -> None:
+    def __init__(self, vault: Vault, origin: str | None = None) -> None:
         self.vault = vault
         self.origin = normalize_origin(origin)
-        self.rp_id = resolve_rp_id(rp_id, self.origin)
-        self.challenges = ChallengeStore(clock=clock)
-        self.limiter = RateLimiter(clock=clock)
+        # The relying-party ID is always the origin's host, so the two cannot disagree.
+        self.rp_id = urlsplit(self.origin).hostname
+        self.challenges = ChallengeStore()
+        self.limiter = RateLimiter()
 
     # ----------------------------------------------------------------- shared
 
@@ -258,7 +227,7 @@ class PasskeyAuth:
             challenge = _challenge_from_credential(credential)
             return challenge, self.challenges.consume(challenge, purpose)
         except AuthError as exc:
-            raise self._fail(str(exc)) from None
+            raise self._fail(exc.detail) from None
 
     # ----------------------------------------------------------- registration
 
@@ -339,13 +308,12 @@ class PasskeyAuth:
             raise self._fail("passkey assertion could not be verified", exc) from None
         if verified.credential_id != stored.credential_id:
             raise self._fail("passkey assertion could not be verified")
-        new_count = int(verified.new_sign_count)
-        # Counters of 0 on both sides mean the authenticator has none (most
-        # synced passkeys). Otherwise it must strictly increase, or the
-        # credential has been cloned.
-        if (new_count > 0 or stored.sign_count > 0) and new_count <= stored.sign_count:
-            raise self._fail("passkey signature counter went backwards; possible cloned key")
-        if new_count != stored.sign_count:
-            self.vault.update_sign_count(stored.credential_id, new_count)
+        # py_webauthn compared the counter with our snapshot in ``stored``; the
+        # vault repeats that check atomically with the write, so two racing
+        # assertions that carry the same counter (a cloned key) cannot both pass.
+        try:
+            self.vault.update_sign_count(stored.credential_id, verified.new_sign_count)
+        except VaultError as exc:
+            raise self._fail("passkey signature counter could not be advanced", exc) from None
         self.limiter.reset()
         return stored

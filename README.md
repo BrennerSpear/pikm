@@ -60,32 +60,16 @@ From then on, whenever your Mac is locked or an agent pings you for an unlock:
 
 ## Security Model
 
-- **One-way USB + Passkey gate:** USB HID runs one-way from the Pi into the Mac, and every unlock or key press requires a live WebAuthn Passkey assertion. Once you revoke setup-agent SSH access to the Pi, even a compromised agent on the same tailnet cannot read your password or trigger keystrokes (and you can block Mac → Pi traffic altogether with Tailscale ACLs).
+- **USB HID isolation + Passkey gate:** PiKey only injects keyboard/wake reports over USB (aside from standard keyboard LED status bytes from the host), and every unlock or key press requires a live WebAuthn Passkey assertion. Note that PiKey types blind into whichever field currently has focus. Once you revoke setup-agent SSH access to the Pi, even a compromised agent on the same tailnet cannot read your password or trigger keystrokes (and you can block Mac → Pi traffic altogether with Tailscale ACLs).
 - **No decryption key on disk (WebAuthn PRF):** On browsers supporting WebAuthn PRF (iOS 18+ / macOS Safari & Chrome), your browser encrypts your password client-side with AES-256-GCM using a 32-byte key derived from your Passkey. The Pi stores only ciphertext at rest and holds the PRF key in memory solely while typing. Browsers without PRF ask before falling back to a local AES-256-GCM vault gated by verified Passkey assertions.
-- **Locked-down service defaults:** Unprivileged `pikey` user (`ProtectSystem=strict`, `NoNewPrivileges=yes`, `LimitCORE=0`, `IPAddressAllow=localhost`), strict `Origin` / RP ID checks, purpose-bound single-use 120-second challenges, atomic sign-count rollback checks, 5-attempt lockout, single-use bootstrap token deleted on enrollment, and guaranteed all-zero HID key release on error.
+- **Locked-down service defaults:** Unprivileged `pikey` user (`ProtectSystem=strict`, `NoNewPrivileges=yes`, `LimitCORE=0`, `IPAddressAllow=localhost`), strict `Origin` / RP ID checks, purpose-bound single-use 120-second challenges, atomic sign-count rollback checks, 5-attempt lockout, single-use bootstrap token deleted on enrollment, and a guaranteed all-zero HID release attempt on error.
 - **Optional read-only SD card:** After enrollment, run `sudo raspi-config nonint do_overlayfs 0` so sudden power cuts cannot corrupt the card (disable `overlayfs` first if you later enroll another passkey or rotate the password).
 
 ---
 
 ## Manual Setup (Without an Agent)
 
-```bash
-# On the Raspberry Pi Zero 2 W:
-sudo apt-get update && sudo apt-get install -y git
-sudo mkdir -p /opt/pikey && sudo chown "$USER:$USER" /opt/pikey
-git clone https://github.com/BrennerSpear/pikey.git /opt/pikey
-sudo /opt/pikey/scripts/setup-pi.sh
-
-# Expose privately over Tailscale HTTPS (required for WebAuthn Passkeys):
-sudo tailscale serve --bg http://127.0.0.1:8787
-
-# Set your Tailscale HTTPS origin (RP ID derives automatically), then reboot once:
-echo "PIKEY_ORIGIN=https://<pi-name>.<tailnet>.ts.net" | sudo tee /etc/pikey/pikey.env >/dev/null
-sudo reboot
-
-# After reboot, copy the one-time enrollment token for your phone:
-sudo cat /var/lib/pikey/bootstrap.token
-```
+Follow steps 2–6 in [`AGENTS.md`](./AGENTS.md) directly over SSH on your Raspberry Pi Zero 2 W.
 
 ## License
 
