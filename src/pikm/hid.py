@@ -1,7 +1,10 @@
 """USB gadget input reports for a US QWERTY host."""
 
+import math
 import os
 import string
+import struct
+import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -63,23 +66,21 @@ def _write(fd: int, report: bytes, timeout: float = 1.0) -> None:
             time.sleep(0.005)
 
 
-class HIDDevice:
+class KeyboardHID:
     def __init__(
         self,
-        kbd_path: str | Path = "/dev/hidg0",
-        mouse_path: str | Path = "/dev/hidg1",
+        path: str | Path = "/dev/hidg0",
         key_delay: float = 0.025,
-        dry_run: bool = False,
         wake_delay: float = 0.8,
+        dry_run: bool = False,
     ):
-        self.kbd_path = Path(kbd_path)
-        self.mouse_path = Path(mouse_path)
+        self.path = Path(path)
         self.key_delay = key_delay
         self.dry_run = dry_run
         self.wake_delay = 0.0 if dry_run else wake_delay
 
     def is_ready(self) -> bool:
-        return self.dry_run or os.access(self.kbd_path, os.W_OK)
+        return self.dry_run or os.access(self.path, os.W_OK)
 
     def _tap(self, fd: int, modifier: int, code: int) -> None:
         try:
@@ -92,14 +93,7 @@ class HIDDevice:
     def wake(self) -> None:
         if self.dry_run:
             return
-        if self.mouse_path.exists():
-            try:
-                with _device(self.mouse_path) as fd:
-                    _write(fd, bytes((0, 1, 0, 0)))
-                    _write(fd, bytes((0, 255, 0, 0)))
-            except HIDError:
-                pass  # The optional mouse must never prevent the keyboard wake.
-        with _device(self.kbd_path) as fd:
+        with _device(self.path) as fd:
             self._tap(fd, _SHIFT, 0)
         if self.wake_delay > 0:
             time.sleep(self.wake_delay)
@@ -110,7 +104,7 @@ class HIDDevice:
             raise HIDError("Only printable US ASCII characters are supported")
         if self.dry_run or (not text and not press_enter):
             return
-        with _device(self.kbd_path) as fd:
+        with _device(self.path) as fd:
             for char in text:
                 self._tap(fd, *_KEYS[char])
             if press_enter:
@@ -120,5 +114,67 @@ class HIDDevice:
         if name not in _SPECIAL:
             raise HIDError("Unsupported special key")
         if not self.dry_run:
-            with _device(self.kbd_path) as fd:
+            with _device(self.path) as fd:
                 self._tap(fd, *_SPECIAL[name])
+
+
+class PointerHID:
+    def __init__(self, path: str | Path = "/dev/hidg1", dry_run: bool = False):
+        self.path = Path(path)
+        self.dry_run = dry_run
+
+    def is_ready(self) -> bool:
+        return self.dry_run or os.access(self.path, os.W_OK)
+
+    def click(self, x: float, y: float, button: str = "left", double: bool = False) -> None:
+        if not all(math.isfinite(v) and 0 <= v <= 1 for v in (x, y)):
+            raise HIDError("Invalid pointer coordinates")
+        if button not in ("left", "right"):
+            raise HIDError("Invalid pointer button")
+        if self.dry_run:
+            return
+
+        coords = round(x * 32767), round(y * 32767)
+        up = struct.pack("<BHHb", 0, *coords, 0)
+        down = struct.pack("<BHHb", 1 if button == "left" else 2, *coords, 0)
+        with _device(self.path) as fd:
+            for i in range(2 if double else 1):
+                if i:
+                    time.sleep(0.08)
+                try:
+                    _write(fd, up)
+                    time.sleep(0.03)
+                    _write(fd, down)
+                    time.sleep(0.04)
+                finally:
+                    _write(fd, up, timeout=3.0)
+
+
+DEFAULT_INHIBIT_PATH = Path("/run/pikm/inhibit")
+
+
+def set_inhibit(path: Path, seconds: float = 5.0) -> None:
+    # Publish a complete, readable monotonic deadline even under a 0077 umask.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        try:
+            temp.write(f"{time.monotonic() + seconds:.3f}\n".encode("ascii"))
+            temp.flush()
+            os.fchmod(temp.fileno(), 0o644)
+            os.replace(temp.name, path)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
+
+
+def clear_inhibit(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def is_inhibited(path: Path) -> bool:
+    try:
+        expiry = float(path.read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return False
+    return math.isfinite(expiry) and expiry > time.monotonic()

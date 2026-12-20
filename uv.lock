@@ -399,8 +399,8 @@ wheels = [
 ]
 
 [[package]]
-name = "pikey"
-version = "0.1.0"
+name = "pikm"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },

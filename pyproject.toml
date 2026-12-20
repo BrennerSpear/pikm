@@ -3,9 +3,9 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "pikey"
-version = "0.1.0"
-description = "Turn a $15 Raspberry Pi Zero 2 W into a Passkey-gated USB HID hardware unlocker for headless Macs"
+name = "pikm"
+version = "0.2.0"
+description = "PiKM (Pi Keyboard & Mouse) — Passkey-gated USB keyboard unlocker and zero-friction absolute hardware pointer for headless Macs on a $15 Raspberry Pi Zero 2 W"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
@@ -24,10 +24,12 @@ dev = [
 ]
 
 [project.scripts]
-pikey-server = "pikey.server:main"
+pikm = "pikm.cli:main"
+pikm-web = "pikm.web:main"
+pikm-agent = "pikm.agent:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/pikey"]
+packages = ["src/pikm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

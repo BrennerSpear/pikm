@@ -1,0 +1,25 @@
+[Unit]
+Description=PiKM USB keyboard and absolute mouse
+After=systemd-modules-load.service systemd-udevd.service
+RequiresMountsFor=/sys/kernel/config
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/pikm/usb-gadget.sh
+ExecStop=/usr/local/libexec/pikm/usb-gadget.sh --teardown
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+LimitCORE=0
+MemorySwapMax=0
+DevicePolicy=closed
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

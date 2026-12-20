@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="PiKey" />
-  <title>PiKey · Hardware Mac Unlocker</title>
+  <meta name="apple-mobile-web-app-title" content="PiKM" />
+  <title>PiKM · Hardware Mac Unlocker</title>
   <style>
     :root {
       --bg: #0e0e10;
@@ -100,6 +100,7 @@
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     .primary { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); padding: 16px; font-size: 16px; }
     .primary:hover:not(:disabled) { background: #193121; }
+    .secondary { margin-top: 10px; font-size: 13px; color: var(--muted); padding: 10px; }
     .keys-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
     .keys-grid button { padding: 10px 8px; font-size: 13px; font-weight: 500; }
     .keys-grid .lock-btn { grid-column: span 3; color: var(--warn); }
@@ -115,29 +116,26 @@
     <div class="top">
       <div class="brand">
         <span id="hidDot" class="dot" aria-hidden="true"></span>
-        <h1>PiKey</h1>
+        <h1>PiKM</h1>
       </div>
       <span id="modeBadge" class="badge">checking…</span>
     </div>
 
-    <p id="statusText" class="status-line">Connecting to PiKey hardware daemon…</p>
+    <p id="statusText" class="status-line">Connecting to PiKM hardware daemon…</p>
 
     <section id="setupView" class="hidden">
       <div class="well">
         <label for="bootstrapToken">One-Time Bootstrap Token</label>
-        <input id="bootstrapToken" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="sudo cat /var/lib/pikey/bootstrap.token" />
+        <input id="bootstrapToken" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="sudo cat /var/lib/pikm/bootstrap.token" />
 
         <label for="macPassword">Mac Login Password</label>
         <input id="macPassword" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Your Mac login password" />
 
-        <label for="keyLabel">Passkey Label</label>
-        <input id="keyLabel" type="text" value="My Phone" />
-
         <p class="hint">
-          Your browser will prompt for Face ID / Touch ID to bind a Passkey. On browsers supporting WebAuthn PRF, your password is encrypted client-side so the Pi never stores the decryption key on disk. Printable US ASCII only.
+          Requires WebAuthn PRF (Safari on iOS 18+ / macOS 15+ or Chrome). Your password is encrypted in your browser with a key derived from your Passkey — no decryption key is ever stored on the Pi. Printable US ASCII only.
         </p>
       </div>
-      <button id="registerBtn" type="button" class="primary">Enroll Passkey &amp; Save</button>
+      <button id="enrollBtn" type="button" class="primary">Enroll Passkey &amp; Seal Password</button>
     </section>
 
     <section id="unlockView" class="hidden">
@@ -151,9 +149,9 @@
         <button type="button" data-key="right">Right</button>
         <button type="button" data-key="lock" class="lock-btn">Lock Mac (Ctrl+Cmd+Q)</button>
       </div>
-      <button id="showEnrollBtn" type="button" class="hidden" style="margin-top: 10px; font-size: 13px; color: var(--muted);">Enroll Another Passkey</button>
+      <button id="showEnrollBtn" type="button" class="secondary hidden">Enroll Another Passkey</button>
       <p class="hint">
-        Only tap Unlock when your Mac is at the Lock Screen or FileVault prompt — PiKey types blind into whichever field currently has focus. Add to your iPhone Home Screen (Share → Add to Home Screen) for fast access.
+        Only tap Unlock when your Mac is at the Lock Screen or FileVault prompt — PiKM types blind into whichever field has focus. Add to your iPhone Home Screen (Share → Add to Home Screen) for fast access.
       </p>
     </section>
 
@@ -161,6 +159,9 @@
   </main>
 
   <script>
+    const PRF_SALT = new TextEncoder().encode("pikm-vault-v1");
+    const HKDF_INFO = new TextEncoder().encode("pikm-vault-v1/aes-256-gcm");
+
     const $ = (id) => document.getElementById(id);
     const setMsg = (text, kind = "") => {
       const el = $("msg");
@@ -191,7 +192,7 @@
       return data;
     }
 
-    // Serialize explicitly so clientExtensionResults (and any PRF key) are never leaked.
+    // Explicit serialization ensures clientExtensionResults (and raw PRF output) are never sent.
     function serializeCredential(cred, isAttestation) {
       const r = cred.response;
       return {
@@ -213,11 +214,25 @@
       };
     }
 
-    async function encryptWithPrf(prfBytes, plaintext) {
+    async function deriveVaultKeyBytes(prfFirst) {
+      const ikm = await crypto.subtle.importKey("raw", prfFirst, "HKDF", false, ["deriveBits"]);
+      const bits = await crypto.subtle.deriveBits(
+        { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: HKDF_INFO },
+        ikm,
+        256
+      );
+      return new Uint8Array(bits);
+    }
+
+    async function encryptPassword(keyBytes, plaintext, credentialRawId) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const key = await crypto.subtle.importKey("raw", prfBytes, "AES-GCM", false, ["encrypt"]);
-      const enc = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext));
-      return { ciphertext: bufToB64u(enc), iv: bufToB64u(iv) };
+      const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+      const ct = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv, additionalData: new Uint8Array(credentialRawId) },
+        key,
+        new TextEncoder().encode(plaintext)
+      );
+      return { ciphertext: bufToB64u(ct), iv: bufToB64u(iv) };
     }
 
     async function refreshStatus() {
@@ -225,17 +240,16 @@
         const s = await api("/api/status");
         $("hidDot").className = "dot " + (s.hid_ready ? "ok" : "err");
         $("modeBadge").textContent = s.configured
-          ? `${s.vault_mode === "prf" ? "Passkey PRF" : "Local Vault"} · ${s.hid_ready ? "HID Ready" : "HID Offline"}`
+          ? `Passkey PRF · ${s.hid_ready ? "HID Ready" : "HID Offline"}`
           : "Setup Required";
         $("statusText").textContent = s.configured
           ? (s.hid_ready
               ? "USB hardware keyboard connected. Tap below to unlock with Face ID / Passkey."
-              : "Passkey enrolled, but /dev/hidg0 is not ready. Check USB data cable connection.")
-          : "Enroll your phone's Passkey once using the bootstrap token from your Pi terminal.";
+              : "Passkey enrolled, but /dev/hidg0 is not ready. Check the USB data cable.")
+          : "Enroll your phone's Passkey once using the bootstrap token from your Pi.";
         $("setupView").classList.toggle("hidden", s.configured);
         $("unlockView").classList.toggle("hidden", !s.configured);
         $("showEnrollBtn").classList.toggle("hidden", !(s.configured && s.has_bootstrap_token));
-        if (s.locked_out) setMsg("Temporarily locked out after failed attempts. Try again shortly.", "err");
       } catch (err) {
         $("hidDot").className = "dot err";
         $("modeBadge").textContent = "Offline";
@@ -255,31 +269,29 @@
       }
     }
 
-    $("registerBtn").addEventListener("click", () => runBusy($("registerBtn"), "Prompting for Passkey…", async () => {
+    $("enrollBtn").addEventListener("click", () => runBusy($("enrollBtn"), "Prompting for Passkey…", async () => {
       const token = $("bootstrapToken").value.trim();
       const password = $("macPassword").value;
-      const label = $("keyLabel").value.trim() || "Passkey";
       if (!token || !password) throw new Error("Enter both the bootstrap token and your Mac password.");
+      if (password.length > 1024) throw new Error("Password must be 1024 characters or fewer.");
       if (!/^[\x20-\x7e]+$/.test(password)) {
-        throw new Error("Password must use printable US ASCII characters (0x20–0x7E) for US QWERTY USB HID typing.");
+        throw new Error("Password must use printable US ASCII characters (0x20–0x7E).");
       }
 
-      const { options, prf_salt } = await api("/api/register/options", { bootstrap_token: token, label });
-      const saltBuf = b64uToBuf(prf_salt);
+      const { options } = await api("/api/enroll/options", { bootstrap_token: token });
       const cred = await navigator.credentials.create({
         publicKey: {
           ...options,
           challenge: b64uToBuf(options.challenge),
           user: { ...options.user, id: b64uToBuf(options.user.id) },
           excludeCredentials: decodeCreds(options.excludeCredentials),
-          extensions: { ...(options.extensions || {}), prf: { eval: { first: saltBuf } } },
+          extensions: { prf: { eval: { first: PRF_SALT } } },
         },
       });
       const ext = cred.getClientExtensionResults?.() || {};
       let prfFirst = ext?.prf?.results?.first;
 
-      // Apple Passkeys and many authenticators return { prf: { enabled: true } } on create()
-      // and only emit results.first on a subsequent get().
+      // Apple Passkeys return { prf: { enabled: true } } on create() and emit results.first on get().
       if (!prfFirst && ext?.prf?.enabled) {
         setMsg("Tap Face ID / Passkey once more to derive the encryption key…");
         const prfCred = await navigator.credentials.get({
@@ -288,60 +300,59 @@
             rpId: options.rp.id,
             allowCredentials: [{ id: cred.rawId, type: "public-key" }],
             userVerification: "required",
-            extensions: { prf: { eval: { first: saltBuf } } },
+            extensions: { prf: { eval: { first: PRF_SALT } } },
           },
         });
         prfFirst = prfCred.getClientExtensionResults?.()?.prf?.results?.first;
-        if (!prfFirst) {
-          throw new Error("Passkey advertised PRF support, but key derivation returned no key. Refusing silent downgrade.");
-        }
+      }
+      if (!prfFirst) {
+        throw new Error("WebAuthn PRF is required — use Safari on iOS 18+ / macOS 15+ or Chrome.");
       }
 
-      const payload = { bootstrap_token: token, label, credential: serializeCredential(cred, true) };
-      if (prfFirst) {
-        payload.encrypted_secret = await encryptWithPrf(new Uint8Array(prfFirst), password);
-      } else {
-        if (!window.confirm("This browser does not support WebAuthn PRF. Store the password in PiKey's local encrypted vault (gated by Passkey) instead?")) {
-          throw new Error("Enrollment cancelled — local vault fallback declined.");
-        }
-        payload.plaintext_secret = password;
-      }
-
-      const res = await api("/api/register/verify", payload);
+      const keyBytes = await deriveVaultKeyBytes(new Uint8Array(prfFirst));
+      const encrypted_secret = await encryptPassword(keyBytes, password, cred.rawId);
+      await api("/api/enroll", {
+        bootstrap_token: token,
+        credential: serializeCredential(cred, true),
+        encrypted_secret,
+      });
       $("macPassword").value = "";
       $("bootstrapToken").value = "";
-      setMsg(`Passkey enrolled (${res.vault_mode === "prf" ? "Passkey PRF" : "Local Vault"} mode).`, "ok");
+      setMsg("Passkey enrolled (PRF — no decryption key stored on Pi).", "ok");
       await refreshStatus();
     }));
 
-    async function authenticate(btn, action, key = null) {
+    async function runAssertion(btn, action, key = null) {
       const pending = key ? `Verify Passkey to send ${key}…` : "Waiting for Face ID / Passkey…";
       await runBusy(btn, pending, async () => {
-        const { options, prf_salt, vault_mode } = await api(`/api/${action}/options`, {});
+        const { options } = await api("/api/assert/options", { action });
         const publicKey = {
           ...options,
           challenge: b64uToBuf(options.challenge),
           allowCredentials: decodeCreds(options.allowCredentials),
         };
-        if (action === "unlock" && vault_mode === "prf" && prf_salt) {
-          publicKey.extensions = { ...(options.extensions || {}), prf: { eval: { first: b64uToBuf(prf_salt) } } };
-        }
-        const cred = await navigator.credentials.get({ publicKey });
-        const prfFirst = cred.getClientExtensionResults?.()?.prf?.results?.first;
-        const body = { credential: serializeCredential(cred, false) };
-        if (key) body.key = key;
-        if (action === "unlock" && prfFirst) body.prf_output_b64 = bufToB64u(prfFirst);
+        if (action === "unlock") publicKey.extensions = { prf: { eval: { first: PRF_SALT } } };
 
-        await api(`/api/${action}/verify`, body);
-        setMsg(key ? `Sent hardware key: ${key}.` : "Keystrokes sent via USB HID.", "ok");
+        const cred = await navigator.credentials.get({ publicKey });
+        const body = { credential: serializeCredential(cred, false) };
+        if (action === "unlock") {
+          const prfFirst = cred.getClientExtensionResults?.()?.prf?.results?.first;
+          if (!prfFirst) throw new Error("This browser did not return a WebAuthn PRF key.");
+          body.key_b64 = bufToB64u(await deriveVaultKeyBytes(new Uint8Array(prfFirst)));
+          await api("/api/unlock", body);
+          setMsg("Keystrokes sent via USB HID.", "ok");
+        } else {
+          body.key = key;
+          await api("/api/key", body);
+          setMsg(`Sent hardware key: ${key}.`, "ok");
+        }
       });
     }
 
-    $("unlockBtn").addEventListener("click", () => authenticate($("unlockBtn"), "unlock"));
+    $("unlockBtn").addEventListener("click", () => runAssertion($("unlockBtn"), "unlock"));
     for (const btn of document.querySelectorAll("[data-key]")) {
-      btn.addEventListener("click", () => authenticate(btn, "key", btn.dataset.key));
+      btn.addEventListener("click", () => runAssertion(btn, `key:${btn.dataset.key}`, btn.dataset.key));
     }
-
     $("showEnrollBtn").addEventListener("click", () => {
       $("setupView").classList.remove("hidden");
       $("showEnrollBtn").classList.add("hidden");

@@ -1,0 +1,39 @@
+[Unit]
+Description=PiKM web service
+Requires=pikm-gadget.service
+After=pikm-gadget.service network.target
+
+[Service]
+User=pikm
+Group=pikm
+WorkingDirectory=/var/lib/pikm
+EnvironmentFile=/etc/pikm/pikm.env
+ReadWritePaths=/var/lib/pikm
+RuntimeDirectory=pikm
+RuntimeDirectoryMode=0755
+DeviceAllow=/dev/hidg0 rw
+ExecStart=/opt/pikm/.venv/bin/pikm-web
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+LimitCORE=0
+MemorySwapMax=0
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
