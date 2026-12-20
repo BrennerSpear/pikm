@@ -39,17 +39,13 @@ def test_validate_before_typing(device, suffix):
     assert device.read_bytes() == b""
 
 
-def test_wake_and_specials(device):
+def test_wake_and_lock(device):
     keyboard = hid.KeyboardHID(device)
     keyboard.wake()
     assert device.read_bytes() == b"\x02" + bytes(15)
     hid.time.sleep.assert_called_with(0.8)
-    assert hid.SPECIAL_KEYS == ("enter", "escape", "tab", "space", "left", "right", "lock")
-    for name, key in zip(hid.SPECIAL_KEYS, [40, 41, 43, 44, 80, 79, 20], strict=True):
-        keyboard.send_special_key(name)
-        assert device.read_bytes() == bytes([9 if name == "lock" else 0, 0, key]) + bytes(13)
-    with pytest.raises(hid.HIDError):
-        keyboard.send_special_key("delete")
+    keyboard.lock()
+    assert device.read_bytes() == bytes([9, 0, 20]) + bytes(13)
 
 
 @pytest.mark.parametrize("button,mask,double", [("left", 1, False), ("right", 2, True)])
@@ -74,7 +70,7 @@ def test_dry_run(device):
     keyboard = hid.KeyboardHID(device, dry_run=True)
     keyboard.wake()
     keyboard.type_text("abc")
-    keyboard.send_special_key("lock")
+    keyboard.lock()
     hid.PointerHID(device, dry_run=True).click(1, 1, double=True)
     assert device.read_bytes() == b""
     hid.time.sleep.assert_not_called()

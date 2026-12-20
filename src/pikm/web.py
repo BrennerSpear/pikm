@@ -14,7 +14,6 @@ from pydantic import BaseModel, Field
 
 from .hid import (
     DEFAULT_INHIBIT_PATH,
-    SPECIAL_KEYS,
     HIDError,
     KeyboardHID,
     clear_inhibit,
@@ -27,8 +26,8 @@ log = logging.getLogger("pikm.web")
 
 STATIC_DIR = Path(__file__).parent / "static"
 HOST, PORT = "127.0.0.1", 8787  # loopback only; a reverse proxy adds HTTPS
-UNLOCK = "unlock"
-ACTIONS = frozenset({UNLOCK, *(f"key:{key}" for key in SPECIAL_KEYS)})  # what a passkey may sign
+UNLOCK, LOCK = "unlock", "lock"
+ACTIONS = frozenset({UNLOCK, LOCK})  # what a passkey may sign
 INHIBIT_SECONDS = 5.0
 SETTLE_SECONDS = 0.15  # lets an in-flight pointer click finish before typing starts
 
@@ -58,9 +57,8 @@ class UnlockBody(BaseModel):
     key_b64: str = Field(max_length=64)
 
 
-class KeyBody(BaseModel):
+class LockBody(BaseModel):
     credential: Credential
-    key: str = Field(max_length=32)
 
 
 def create_web_app(
@@ -210,14 +208,12 @@ def create_web_app(
         log.info("unlock typed")
         return {"ok": True}
 
-    @app.post("/api/key")
-    def key(body: KeyBody) -> dict[str, Any]:
-        if body.key not in SPECIAL_KEYS:
-            raise HTTPException(400, "unsupported key")
-        auth.verify_authentication(body.credential, f"key:{body.key}")
+    @app.post("/api/lock")
+    def lock(body: LockBody) -> dict[str, Any]:
+        auth.verify_authentication(body.credential, LOCK)
         with hid_lock:
-            keyboard.send_special_key(body.key)
-        log.info("sent %s key", body.key)
+            keyboard.lock()
+        log.info("lock sent")
         return {"ok": True}
 
     return app

@@ -59,7 +59,7 @@ def test_agent_exposes_no_unlock_key_or_enroll_routes(tmp_path: Path):
     client = TestClient(app)
     for path in (
         "/api/unlock",
-        "/api/key",
+        "/api/lock",
         "/api/enroll",
         "/api/enroll/options",
         "/api/assert/options",

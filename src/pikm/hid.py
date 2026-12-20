@@ -28,16 +28,8 @@ for start, plain, shifted in (
         _KEYS[lower] = (0, code)
         _KEYS[upper] = (_SHIFT, code)
 
-_SPECIAL = {
-    "enter": (0, 0x28),
-    "escape": (0, 0x29),
-    "tab": (0, 0x2B),
-    "space": (0, 0x2C),
-    "left": (0, 0x50),
-    "right": (0, 0x4F),
-    "lock": (0x01 | 0x08, 0x14),  # Left Control + Left GUI + Q
-}
-SPECIAL_KEYS: tuple[str, ...] = tuple(_SPECIAL)
+_ENTER = (0, 0x28)
+_LOCK = (0x01 | 0x08, 0x14)  # Left Control + Left GUI + Q
 
 
 @contextmanager
@@ -108,14 +100,12 @@ class KeyboardHID:
             for char in text:
                 self._tap(fd, *_KEYS[char])
             if press_enter:
-                self._tap(fd, *_SPECIAL["enter"])
+                self._tap(fd, *_ENTER)
 
-    def send_special_key(self, name: str) -> None:
-        if name not in _SPECIAL:
-            raise HIDError("Unsupported special key")
+    def lock(self) -> None:
         if not self.dry_run:
             with _device(self.path) as fd:
-                self._tap(fd, *_SPECIAL[name])
+                self._tap(fd, *_LOCK)
 
 
 class PointerHID:

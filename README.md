@@ -17,7 +17,7 @@ Plugged into a Mac's USB-C port with one data cable, PiKM runs Linux USB gadget 
 
 | Daemon | Unix User | Tailscale Port | USB Device | Auth | Capability |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`pikm-web`** | `pikm` | `:443` | `/dev/hidg0` (Boot Keyboard) | WebAuthn Passkey (PRF required) | Unlock Mac + send hardware keys (`Enter`, `Space`, `Esc`, `Tab`, `Left`, `Right`, `Ctrl+Cmd+Q`) |
+| **`pikm-web`** | `pikm` | `:443` | `/dev/hidg0` (Boot Keyboard) | WebAuthn Passkey (PRF required) | Unlock Mac + Lock Mac (`Ctrl+Cmd+Q`) |
 | **`pikm-agent`** | `pikm-agent` | `:8443` | `/dev/hidg1` (Absolute Mouse `0–32767`) | Scoped Bearer Token (SHA-256 hashed) | `POST /click` at normalized `(x, y)` coordinates — no vault or keyboard access |
 
 During a human unlock, `pikm-web` writes a short-lived one-way inhibit flag so `pikm-agent` yields (`423 Locked`) and never steals focus mid-password.
@@ -26,7 +26,7 @@ During a human unlock, `pikm-web` writes a short-lived one-way inhibit flag so `
 
 ## Phone Interface
 
-| First-Time Passkey Enrollment | Daily Face ID Unlock & Hardware Keys |
+| First-Time Passkey Enrollment | Daily Face ID Unlock & Lock |
 | :---: | :---: |
 | ![PiKM Enrollment UI](docs/ui-enroll.png) | ![PiKM Unlock UI](docs/ui-unlock.png) |
 
@@ -83,7 +83,7 @@ curl -fsS -X POST "https://<pi-name>.<tailnet>.ts.net:8443/click" \
 
 - **No decryption key on disk (PRF-only):** Your browser derives a 256-bit AES-GCM key via HKDF-SHA256 from your Passkey's WebAuthn PRF output (`pikm-vault-v1`) and encrypts your password with your credential ID as authenticated data (AAD); the Pi stores only ciphertext, IV, and public key in `/var/lib/pikm/vault.json` (`0600`). At unlock time, the Pi decrypts in RAM solely to emit USB keystrokes and never persists the key.
 - **OS-enforced boundary between Human and Agent:** `pikm-web` (`uid=pikm`) has exclusive access to `/dev/hidg0` and `/var/lib/pikm`; `pikm-agent` (`uid=pikm-agent`) can only access `/dev/hidg1`, runs JSON-only (rejecting browser `Origin` headers), and never imports vault or WebAuthn code. Once you revoke setup-agent SSH access to the Pi (and optionally restrict Mac → Pi to `:8443` via Tailscale ACLs), a compromised agent on the Mac cannot unlock the Mac, read ciphertext, or press keyboard keys.
-- **Stateless HMAC challenges, no lockout DoS:** Every WebAuthn challenge is HMAC-signed with a per-boot RAM key and bound to the exact action (`unlock`, `key:lock`, etc.). Nonces are recorded as spent only after cryptographic signature verification, so junk traffic cannot flood the store or lock out the human.
+- **Stateless HMAC challenges, no lockout DoS:** Every WebAuthn challenge is HMAC-signed with a per-boot RAM key and bound to the exact action (`unlock` or `lock`). Nonces are recorded as spent only after cryptographic signature verification, so junk traffic cannot flood the store or lock out the human.
 - **Honest limits:**
   - **No video feed:** PiKM has no HDMI capture; FileVault pre-boot typing is blind (requires single-user auto-focused prompt).
   - **Blind US-ASCII typing:** Only tap Unlock when your Mac is locked — USB HID cannot see which window has focus and types printable US ASCII (`0x20–0x7E`) assuming a US QWERTY input source.

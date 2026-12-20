@@ -49,8 +49,8 @@ class FakeKeyboard:
     def type_text(self, text: str, press_enter: bool = True) -> None:
         self.calls.append(("type", text, press_enter, is_inhibited(self.inhibit_path)))
 
-    def send_special_key(self, name: str) -> None:
-        self.calls.append(("key", name))
+    def lock(self) -> None:
+        self.calls.append(("lock",))
 
 
 class SoftAuthenticator:
@@ -263,26 +263,23 @@ def test_user_verification_is_required(env: Env, phone):
 # ------------------------------------------------------- action-bound challenges
 
 
-def test_key_assertions_are_bound_to_the_exact_action(env: Env, phone):
-    credential = env.assertion(phone, "key:space")
-    assert env.post("/api/key", {"credential": credential, "key": "lock"}).status_code == 401
+def test_lock_and_unlock_assertions_are_bound_to_the_exact_action(env: Env, phone):
+    credential = env.assertion(phone, "lock")
     assert env.unlock(phone, credential).status_code == 401
     assert env.keyboard.calls == []
 
-    # The rejections above did not burn the challenge: it still works for its own action.
-    assert env.post("/api/key", {"credential": credential, "key": "space"}).status_code == 200
-    assert env.keyboard.calls == [("key", "space")]
+    # The rejection above did not burn the challenge: it still works for its own action.
+    assert env.post("/api/lock", {"credential": credential}).status_code == 200
+    assert env.keyboard.calls == [("lock",)]
 
     credential = env.assertion(phone, "unlock")
-    assert env.post("/api/key", {"credential": credential, "key": "enter"}).status_code == 401
-    assert env.keyboard.calls == [("key", "space")]
+    assert env.post("/api/lock", {"credential": credential}).status_code == 401
+    assert env.keyboard.calls == [("lock",)]
 
 
-def test_only_known_actions_and_keys_are_accepted(env: Env, phone):
-    for action in ("enroll", "key:", "key:f13", "space", "unlock "):
+def test_only_known_actions_are_accepted(env: Env, phone):
+    for action in ("enroll", "key:lock", "space", "unlock "):
         assert env.post("/api/assert/options", {"action": action}).status_code == 400
-    credential = env.assertion(phone, "unlock")
-    assert env.post("/api/key", {"credential": credential, "key": "f13"}).status_code == 400
 
 
 def test_an_enrollment_challenge_cannot_authorize_an_unlock(env: Env, phone):
