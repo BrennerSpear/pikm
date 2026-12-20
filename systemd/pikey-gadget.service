@@ -1,0 +1,13 @@
+[Unit]
+Description=PiKey USB keyboard and mouse
+After=systemd-modules-load.service systemd-udevd.service
+Before=pikey.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/pikey/setup-usb-gadget.sh
+ExecStop=/usr/local/libexec/pikey/setup-usb-gadget.sh --teardown
+
+[Install]
+WantedBy=multi-user.target

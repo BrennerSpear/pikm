@@ -1,0 +1,33 @@
+[Unit]
+Description=PiKey local web server
+Requires=pikey-gadget.service
+After=pikey-gadget.service network.target
+
+[Service]
+User=pikey
+Group=pikey
+WorkingDirectory=/var/lib/pikey
+Environment=PIKEY_HOST=127.0.0.1 PIKEY_PORT=8787 PIKEY_DATA_DIR=/var/lib/pikey
+EnvironmentFile=/etc/pikey/pikey.env
+ExecStart=/opt/pikey/.venv/bin/pikey-server
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pikey
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+LimitCORE=0
+MemorySwapMax=0
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
