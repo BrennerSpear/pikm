@@ -74,6 +74,11 @@ curl -fsS -X POST "https://<hostname>.<tailnet>.ts.net:8443/click" \
 ```
 *(Coordinates `x, y` are normalized `[0.0, 1.0]` — divide screenshot pixel coordinates by screenshot width and height.)*
 
+Optionally install the Mac lock-state LaunchAgent so the phone UI shows whether the Mac is currently locked or unlocked:
+```bash
+./mac/install-mac-state-agent.sh "https://<hostname>.<tailnet>.ts.net:8443"
+```
+
 ### 6. Hand Off Phone Passkey Enrollment to the User
 Give the user `https://<hostname>.<tailnet>.ts.net` and these 3 steps (do **not** read `/var/lib/pikm/bootstrap.token` yourself):
 1. In their own SSH terminal on the Pi, run `sudo cat /var/lib/pikm/bootstrap.token` to copy the one-time token.

@@ -1,5 +1,6 @@
 """USB gadget input reports for a US QWERTY host."""
 
+import json
 import math
 import os
 import string
@@ -141,18 +142,24 @@ class PointerHID:
 
 
 DEFAULT_INHIBIT_PATH = Path("/run/pikm/inhibit")
+DEFAULT_MAC_STATE_PATH = Path("/run/pikm-agent/mac-state.json")
+MAC_STATE_TTL = 45.0
 
 
-def set_inhibit(path: Path, seconds: float = 5.0) -> None:
-    # Publish a complete, readable monotonic deadline even under a 0077 umask.
+def _write_public_file(path: Path, payload: bytes) -> None:
+    # Publish a complete, readable file atomically even under a 0077 umask.
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
         try:
-            temp.write(f"{time.monotonic() + seconds:.3f}\n".encode("ascii"))
+            temp.write(payload)
             temp.flush()
             os.fchmod(temp.fileno(), 0o644)
             os.replace(temp.name, path)
         finally:
             Path(temp.name).unlink(missing_ok=True)
+
+
+def set_inhibit(path: Path, seconds: float = 5.0) -> None:
+    _write_public_file(path, f"{time.monotonic() + seconds:.3f}\n".encode("ascii"))
 
 
 def clear_inhibit(path: Path) -> None:
@@ -168,3 +175,23 @@ def is_inhibited(path: Path) -> bool:
     except (OSError, ValueError):
         return False
     return math.isfinite(expiry) and expiry > time.monotonic()
+
+
+def write_mac_state(path: Path, state: str) -> None:
+    if state not in ("locked", "unlocked"):
+        raise ValueError("invalid mac state")
+    body = json.dumps({"state": state, "updated": time.monotonic()}).encode("ascii")
+    _write_public_file(path, body + b"\n")
+
+
+def read_mac_state(path: Path, max_age: float = MAC_STATE_TTL) -> str:
+    try:
+        data = json.loads(path.read_text(encoding="ascii"))
+        state = data["state"]
+        updated = float(data["updated"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return "unknown"
+    age = time.monotonic() - updated
+    if state in ("locked", "unlocked") and math.isfinite(updated) and 0 <= age <= max_age:
+        return state
+    return "unknown"

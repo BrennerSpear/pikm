@@ -134,8 +134,11 @@ class Env:
     def __init__(self, tmp_path: Path, origin: str = ORIGIN) -> None:
         self.data_dir = tmp_path / "data"
         self.inhibit_path = tmp_path / "inhibit"
+        self.mac_state_path = tmp_path / "mac-state.json"
         self.keyboard = FakeKeyboard(self.inhibit_path)
-        self.app = create_web_app(self.data_dir, self.keyboard, origin, self.inhibit_path)
+        self.app = create_web_app(
+            self.data_dir, self.keyboard, origin, self.inhibit_path, self.mac_state_path
+        )
         self.client = TestClient(self.app, headers={"Origin": ORIGIN})
         self.vault: Vault = self.app.state.vault
         self.auth = self.app.state.auth
@@ -194,6 +197,7 @@ def test_prf_enrollment_and_unlock(env: Env):
         "passkey_count": 0,
         "hid_ready": True,
         "has_bootstrap_token": False,
+        "mac_state": "unknown",
         "rp_id": RP_ID,
         "origin": ORIGIN,
     }

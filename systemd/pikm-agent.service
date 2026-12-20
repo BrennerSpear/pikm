@@ -6,6 +6,8 @@ After=pikm-gadget.service network.target
 [Service]
 User=pikm-agent
 Group=pikm-agent
+RuntimeDirectory=pikm-agent
+RuntimeDirectoryMode=0755
 InaccessiblePaths=-/var/lib/pikm -/etc/pikm/pikm.env
 DeviceAllow=/dev/hidg1 rw
 ExecStart=/opt/pikm/.venv/bin/pikm-agent

@@ -54,7 +54,7 @@ def test_importing_the_agent_never_loads_the_unlock_path():
 
 def test_agent_exposes_no_unlock_key_or_enroll_routes(tmp_path: Path):
     app = create_agent_app(PointerHID(dry_run=True), tmp_path / "hash", tmp_path / "inhibit")
-    assert {route.path for route in app.routes} == {"/health", "/click"}
+    assert {route.path for route in app.routes} == {"/health", "/click", "/state"}
 
     client = TestClient(app)
     for path in (

@@ -14,9 +14,11 @@ from pydantic import BaseModel, Field
 
 from .hid import (
     DEFAULT_INHIBIT_PATH,
+    DEFAULT_MAC_STATE_PATH,
     HIDError,
     KeyboardHID,
     clear_inhibit,
+    read_mac_state,
     set_inhibit,
 )
 from .passkey import PasskeyAuth
@@ -66,6 +68,7 @@ def create_web_app(
     keyboard: KeyboardHID | None = None,
     origin: str | None = None,
     inhibit_path: Path | None = None,
+    mac_state_path: Path | None = None,
 ) -> FastAPI:
     """Build the app. Unset arguments fall back to ``PIKM_*`` environment variables."""
     vault = Vault(data_dir)
@@ -75,6 +78,9 @@ def create_web_app(
         keyboard = KeyboardHID(dry_run=dry_run)
     inhibit_path = inhibit_path or Path(
         os.getenv("PIKM_INHIBIT_PATH", str(DEFAULT_INHIBIT_PATH))
+    )
+    mac_state_path = mac_state_path or Path(
+        os.getenv("PIKM_MAC_STATE_PATH", str(DEFAULT_MAC_STATE_PATH))
     )
     hid_lock = threading.Lock()  # one HID action at a time
 
@@ -144,6 +150,7 @@ def create_web_app(
             "passkey_count": vault.passkey_count,
             "hid_ready": keyboard.is_ready(),
             "has_bootstrap_token": vault.has_bootstrap_token,
+            "mac_state": read_mac_state(mac_state_path),
             "rp_id": auth.rp_id,
             "origin": auth.origin,
         }

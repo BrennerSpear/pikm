@@ -77,6 +77,16 @@ curl -fsS -X POST "https://<pi-name>.<tailnet>.ts.net:8443/click" \
   -d '{"x": 0.62, "y": 0.58, "button": "left", "double": false}'
 ```
 
+### Optional: Live Mac Lock-State Indicator
+
+USB HID is one-way, so the Pi cannot read lock state over USB alone. If you want the phone UI to show **Mac Locked** / **Mac Unlocked**, install the optional macOS LaunchAgent on your Mac (uses only stock `/usr/bin/python3` + `ioreg`, no permissions needed):
+
+```bash
+./mac/install-mac-state-agent.sh "https://<pi-name>.<tailnet>.ts.net:8443"
+```
+
+It reports `POST :8443/state` (`locked` / `unlocked`) to `pikm-agent`, which publishes a read-only status file for `pikm-web`. Treat it as a convenience indicator, not a security guarantee (it runs on the Mac itself).
+
 ---
 
 ## Security Model & Honest Limits

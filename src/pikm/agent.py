@@ -15,7 +15,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .hid import DEFAULT_INHIBIT_PATH, HIDError, PointerHID, is_inhibited
+from .hid import (
+    DEFAULT_INHIBIT_PATH,
+    DEFAULT_MAC_STATE_PATH,
+    HIDError,
+    PointerHID,
+    is_inhibited,
+    write_mac_state,
+)
 
 
 class Click(BaseModel):
@@ -23,6 +30,10 @@ class Click(BaseModel):
     y: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
     button: Literal["left", "right"] = "left"
     double: bool = False
+
+
+class MacState(BaseModel):
+    state: Literal["locked", "unlocked"]
 
 
 class TokenBucket:
@@ -56,6 +67,7 @@ def create_agent_app(
     pointer: PointerHID | None = None,
     token_hash_path: Path | None = None,
     inhibit_path: Path | None = None,
+    mac_state_path: Path | None = None,
     *,
     clock: Callable[[], float] = time.monotonic,
 ) -> FastAPI:
@@ -65,6 +77,9 @@ def create_agent_app(
     )
     inhibit_path = inhibit_path or Path(
         os.getenv("PIKM_INHIBIT_PATH", str(DEFAULT_INHIBIT_PATH))
+    )
+    mac_state_path = mac_state_path or Path(
+        os.getenv("PIKM_MAC_STATE_PATH", str(DEFAULT_MAC_STATE_PATH))
     )
     bucket = TokenBucket(clock)
     lock = threading.Lock()
@@ -111,6 +126,14 @@ def create_agent_app(
                 pointer.click(body.x, body.y, button=body.button, double=body.double)
             except HIDError:
                 raise HTTPException(503, "pointer unavailable") from None
+        return {"ok": True}
+
+    @app.post("/state", dependencies=[Depends(authenticate)])
+    def report_state(body: MacState):
+        try:
+            write_mac_state(mac_state_path, body.state)
+        except OSError:
+            raise HTTPException(503, "state storage unavailable") from None
         return {"ok": True}
 
     return app

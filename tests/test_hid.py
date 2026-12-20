@@ -145,4 +145,6 @@ def test_service_isolation(role, user, device):
         assert "RuntimeDirectory=pikm" in unit
         assert "RuntimeDirectoryMode=0755" in unit
     else:
-        assert not any(line.startswith(("RuntimeDirectory=", "ReadWritePaths=")) for line in unit)
+        assert "RuntimeDirectory=pikm-agent" in unit
+        assert "RuntimeDirectoryMode=0755" in unit
+        assert not any(line.startswith("ReadWritePaths=") for line in unit)

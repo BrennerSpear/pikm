@@ -55,6 +55,8 @@
       padding: 4px 8px;
       border-radius: 999px;
     }
+    .badge.locked { border-color: var(--warn); color: var(--warn); }
+    .badge.unlocked { border-color: var(--accent); color: var(--accent); }
     .status-line { font-size: 13px; color: var(--muted); margin: 0 0 18px; line-height: 1.45; }
     .well {
       background: var(--well);
@@ -229,13 +231,21 @@
       try {
         const s = await api("/api/status");
         $("hidDot").className = "dot " + (s.hid_ready ? "ok" : "err");
-        $("modeBadge").textContent = s.configured
-          ? `Passkey PRF · ${s.hid_ready ? "HID Ready" : "HID Offline"}`
+        const macLabel = s.mac_state === "locked" ? "Mac Locked"
+          : s.mac_state === "unlocked" ? "Mac Unlocked" : "";
+        const badge = $("modeBadge");
+        badge.className = "badge" + (s.mac_state === "locked" ? " locked" : s.mac_state === "unlocked" ? " unlocked" : "");
+        badge.textContent = s.configured
+          ? (macLabel || `Passkey PRF · ${s.hid_ready ? "HID Ready" : "HID Offline"}`)
           : "Setup Required";
         $("statusText").textContent = s.configured
-          ? (s.hid_ready
-              ? "USB hardware keyboard connected. Tap below to unlock with Face ID / Passkey."
-              : "Passkey enrolled, but /dev/hidg0 is not ready. Check the USB data cable.")
+          ? (!s.hid_ready
+              ? "Passkey enrolled, but /dev/hidg0 is not ready. Check the USB data cable."
+              : s.mac_state === "locked"
+                ? "Mac is locked (self-reported). Tap below to unlock with Face ID / Passkey."
+                : s.mac_state === "unlocked"
+                  ? "Mac is unlocked (self-reported). Tap Lock Mac if you want to lock it now."
+                  : "USB hardware keyboard connected. Tap below to unlock with Face ID / Passkey.")
           : "Enroll your phone's Passkey once using the bootstrap token from your Pi.";
         $("setupView").classList.toggle("hidden", s.configured);
         $("unlockView").classList.toggle("hidden", !s.configured);
@@ -335,6 +345,7 @@
           await api("/api/lock", body);
           setMsg("Lock shortcut sent via USB HID.", "ok");
         }
+        setTimeout(refreshStatus, 1500);
       });
     }
 
@@ -346,6 +357,7 @@
     });
 
     refreshStatus();
+    setInterval(() => { if (!document.hidden) refreshStatus(); }, 3000);
   </script>
 </body>
 </html>

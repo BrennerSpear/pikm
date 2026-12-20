@@ -20,7 +20,7 @@ def api(tmp_path):
     pointer = Mock(spec=PointerHID)
     pointer.is_ready.return_value = True
     clock = Mock(return_value=0.0)
-    app = create_agent_app(pointer, token, tmp_path / "inhibit", clock=clock)
+    app = create_agent_app(pointer, token, tmp_path / "inhibit", tmp_path / "mac-state.json", clock=clock)
     with TestClient(app) as client:
         yield client, pointer, clock
 
@@ -132,3 +132,17 @@ def test_unexpected_failure_stays_json():
     assert response.status_code == 500
     assert response.json() == {"detail": "internal server error"}
     assert response.headers["cache-control"] == "no-store"
+
+
+def test_mac_state_reporting(api, tmp_path):
+    client, _, _ = api
+    state_file = tmp_path / "mac-state.json"
+    assert client.post("/state", json={"state": "locked"}).status_code == 401
+    assert client.post("/state", headers=AUTH, json={"state": "sleeping"}).status_code == 422
+    assert client.post("/state", headers=AUTH, json={"state": "locked"}).status_code == 200
+    assert state_file.stat().st_mode & 0o777 == 0o644
+    from pikm.hid import read_mac_state
+
+    assert read_mac_state(state_file) == "locked"
+    assert client.post("/state", headers=AUTH, json={"state": "unlocked"}).status_code == 200
+    assert read_mac_state(state_file) == "unlocked"
