@@ -32,9 +32,10 @@ During a human unlock, `pikm-web` writes a short-lived one-way inhibit flag so `
 
 ---
 
-## Hardware Needed (~$15–$25)
+## Hardware Needed (~$15–$40)
 
-1. **[Raspberry Pi Zero 2 W](https://www.amazon.com/dp/B09LH5SBPS)** ($15 MSRP from official Raspberry Pi resellers; Amazon third-party pricing fluctuates) + any microSD card (8 GB+)
+1. **[Raspberry Pi Zero 2 W (Board Only, no headers needed)](https://shop.pimoroni.com/en-us/products/raspberry-pi-zero-2-w?variant=39493046075475)** + any microSD card (8 GB+).
+   - *Stock & pricing note (as of Dec 22, 2026):* Official MSRP is $15, and US authorized resellers (Adafruit, PiShop.us, SparkFun, Micro Center) list the bare board around $15–$20 when in stock. We link Pimoroni (an official UK reseller) because it was the only shop not sold out or marked up 3x+ (e.g., ~$68 on Amazon). Board is $16 (limit 1/customer), plus ~$24.33 UK→US International Tracked shipping & pre-paid duties (~$40.33 total landed to NYC/SF). Check [raspberrypi.com](https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/) or local Micro Center stock first if you want to avoid international shipping.
 2. **One short data-capable micro-USB to USB-C cable** (e.g. [Cable Matters Braided USB-C to Micro-USB, 480 Mbps](https://www.amazon.com/dp/B00UUBRX0Y)) — plug into the Pi's **`USB`** port (**inner** micro-USB port, *not* the outer `PWR` port, which has no data lines) and into a USB-C port on your Mac. One cable powers the Pi (~1 W) and carries both USB HID devices.
 
 > **First-plug macOS check:** Plug the Pi in while your Mac is **unlocked** (or set *System Settings → Privacy & Security → Allow accessories to connect → Always*). If *Keyboard Setup Assistant* opens, choose **ANSI (US)** — PiKM types printable US ASCII using a US QWERTY keymap.
