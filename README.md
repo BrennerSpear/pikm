@@ -7,6 +7,12 @@
 
 ![PiKM Architecture](docs/architecture.png)
 
+| Assembled on Mac mini | Exploded View | Plugged-In Rear Cable |
+| :---: | :---: | :---: |
+| ![PiKM 3D-printed case assembled on Mac mini](docs/case-assembled.jpg) | ![PiKM 3D-printed case exploded view](docs/case-exploded.jpg) | ![PiKM 3D-printed case plugged-in rear cable](docs/case-rear.jpg) |
+
+> **Optional 3D-printable case:** [Download the STL files (`pikm-case-stl.zip`)](./case/pikm-case-stl.zip) or see [`case/`](./case/) for print settings and assembly notes.
+
 ---
 
 ## How It Works
