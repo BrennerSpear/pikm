@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "pikm"
 version = "0.2.0"
-description = "PiKM (Pi Keyboard & Mouse) — Passkey-gated USB keyboard unlocker and zero-friction absolute hardware pointer for headless Macs on a $15 Raspberry Pi Zero 2 W"
+description = "PiKM (Pi Keyboard & Mouse) — Passkey-gated USB keyboard unlocker and zero-friction absolute hardware pointer for headless Macs on a Raspberry Pi Zero 2 W"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"

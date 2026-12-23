@@ -26,7 +26,7 @@ Plugged into a Mac's USB-C port with one data cable, PiKM runs Linux USB gadget 
 | **`pikm-web`** | `pikm` | `:443` | `/dev/hidg0` (Boot Keyboard) | WebAuthn Passkey (PRF required) | Unlock Mac + Lock Mac (`Ctrl+Cmd+Q`) |
 | **`pikm-agent`** | `pikm-agent` | `:8443` | `/dev/hidg1` (Absolute Mouse `0–32767`) | Scoped Bearer Token (SHA-256 hashed) | `POST /click` at normalized `(x, y)` coordinates — no vault or keyboard access |
 
-During a human unlock, `pikm-web` writes a short-lived one-way inhibit flag so `pikm-agent` yields (`423 Locked`) and never steals focus mid-password.
+During a human unlock, `pikm-web` writes a short-lived one-way inhibit flag so `pikm-agent` yields (`423 Locked`) during the unlock window.
 
 ---
 
@@ -90,9 +90,9 @@ It reports `POST :8443/state` (`locked` / `unlocked`) to `pikm-agent`, which pub
 
 ## Security Model & Honest Limits
 
-- **No decryption key on disk (PRF-only):** Your browser derives a 256-bit AES-GCM key via HKDF-SHA256 from your Passkey's WebAuthn PRF output (`pikm-vault-v1`) and encrypts your password with your credential ID as authenticated data (AAD); the Pi stores only ciphertext, IV, and public key in `/var/lib/pikm/vault.json` (`0600`). At unlock time, the Pi decrypts in RAM solely to emit USB keystrokes and never persists the key.
+- **No decryption key on disk (PRF-only):** Your browser derives a 256-bit AES-GCM key via HKDF-SHA256 from your Passkey's WebAuthn PRF output (`pikm-vault-v1`) and encrypts your password with your credential ID as authenticated data (AAD); the Pi stores only ciphertext, IV, salt, public key, and credential metadata in `/var/lib/pikm/vault.json` (`0600`). At unlock time, the Pi decrypts in RAM solely to emit USB keystrokes and never persists the key.
 - **OS-enforced boundary between Human and Agent:** `pikm-web` (`uid=pikm`) has exclusive access to `/dev/hidg0` and `/var/lib/pikm`; `pikm-agent` (`uid=pikm-agent`) can only access `/dev/hidg1`, runs JSON-only (rejecting browser `Origin` headers), and never imports vault or WebAuthn code. Once you revoke setup-agent SSH access to the Pi (and optionally restrict Mac → Pi to `:8443` via Tailscale ACLs), a compromised agent on the Mac cannot unlock the Mac, read ciphertext, or press keyboard keys.
-- **Stateless HMAC challenges, no lockout DoS:** Every WebAuthn challenge is HMAC-signed with a per-boot RAM key and bound to the exact action (`unlock` or `lock`). Nonces are recorded as spent only after cryptographic signature verification, so junk traffic cannot flood the store or lock out the human.
+- **Stateless HMAC challenges, no lockout DoS:** Every WebAuthn challenge is HMAC-signed with a per-process RAM key and bound to the exact action (`unlock` or `lock`). Nonces are recorded as spent only after cryptographic signature verification, so junk traffic cannot flood the store or lock out the human.
 - **Honest limits:**
   - **No video feed:** PiKM has no HDMI capture; FileVault pre-boot typing is blind (requires single-user auto-focused prompt).
   - **Blind US-ASCII typing:** Only tap Unlock when your Mac is at the Lock Screen or FileVault prompt. USB HID cannot see which window has focus and types printable US ASCII (`0x20–0x7E`) assuming a US QWERTY input source.
@@ -103,11 +103,11 @@ It reports `POST :8443/state` (`locked` / `unlocked`) to `pikm-agent`, which pub
 ## Real-World Gotchas & Recovery
 
 - **512 MB RAM during `apt` upgrades:** On a 512 MB Pi Zero 2 W, heavy `apt` upgrades (like `udev` rebuilding `initramfs`) can hit OOM and freeze the board (and built-in Apple Silicon USB-C ports cannot software-power-cycle VBUS, so recovery takes a 2-second unplug/replug). Adding a temporary 1 GB swapfile before running `apt` or `install.sh` reduces OOM risk.
-- **Renaming the Pi in Tailscale:** If you change the Pi's Tailscale hostname after setup, run `sudo tailscale serve reset` (note: this clears all Serve rules on the Pi), re-run the two `tailscale serve --bg` commands (`:443` and `:8443`), update `PIKM_ORIGIN` in `/etc/pikm/pikm.env` to the new `https://<new-hostname>.<tailnet>.ts.net` URL, and restart `pikm-web`. Because the WebAuthn RP ID derives from the hostname, renaming *after* passkey enrollment invalidates existing passkeys — run `pikm reset` and `pikm new-token` to re-enroll under the new hostname.
+- **Renaming the Pi in Tailscale:** If you change the Pi's Tailscale hostname after setup, run `sudo tailscale serve reset` (note: this clears all Serve rules on the Pi), re-run the two `tailscale serve --bg` commands (`:443` and `:8443`), update `PIKM_ORIGIN` in `/etc/pikm/pikm.env` to the new `https://<new-hostname>.<tailnet>.ts.net` URL, restart `pikm-web`, and re-run `install-mac-state-agent.sh` on the Mac if using the optional lock-state indicator. Because the WebAuthn RP ID derives from the hostname, renaming *after* passkey enrollment invalidates existing passkeys — run `/opt/pikm/.venv/bin/pikm reset` and `/opt/pikm/.venv/bin/pikm new-token` (as user `pikm`) to re-enroll under the new hostname.
 
 ### Manual Setup & Token Rotation
 
-For manual setup without an agent, follow steps 2–8 in [`AGENTS.md`](./AGENTS.md) directly over SSH. To enroll another passkey, rotate the agent token, or wipe the vault (disable read-only `overlayfs` first if you enabled step 8):
+If your Pi is already flashed, follow steps 2–8 in [`AGENTS.md`](./AGENTS.md) manually (over SSH on the Pi, with step 5 on the Mac). To enroll another passkey, rotate the agent token, or wipe the vault (disable read-only `overlayfs` first if you enabled step 8):
 
 ```bash
 sudo -u pikm /opt/pikm/.venv/bin/pikm new-token     # print a new enrollment token (then tap "Enroll Another Passkey" in UI)
