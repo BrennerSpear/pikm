@@ -11,13 +11,22 @@ When a user pastes this repository URL into a coding agent (Claude Code, Codex, 
 
 ## Step-by-Step Agent Setup
 
-### 1. Confirm Hardware Connection
-Ask the user to confirm:
-- A **Raspberry Pi Zero 2 W** flashed with **Raspberry Pi OS Lite (64-bit, Bookworm or Trixie)** with SSH and Wi-Fi enabled via Raspberry Pi Imager.
-- A **data-capable** micro-USB-to-USB-C cable plugged from the Pi's **`USB`** port (**inner** micro-USB port, **not** the outer `PWR` port, which carries power only) into a USB-C / Thunderbolt port on an **unlocked** Mac.
-  - If macOS *Keyboard Setup Assistant* opens on first plug, choose **ANSI (US)**. On Apple Silicon laptops, approve the accessory while unlocked.
-  - **No card reader trick (`rpiboot`):** If the Pi has an unconfigured microSD card and the user has no card reader, unplug the Pi, pull the microSD card out, and plug the bare Pi's inner `USB` port into the Mac — it should enumerate as `BCM2710 Boot`. You can then build/run `rpiboot` with `mass-storage-gadget64` to boot a RAM Linux image over USB, ask the user to slide the card back in while plugged in, and configure Wi-Fi/SSH or flash directly from the Mac.
-- Verify the Pi is reachable over SSH (e.g., `ssh <user>@<pi-host>`).
+### 0. Pre-Flight Checks
+Before touching the Pi, verify prerequisites and guide the user through anything missing:
+- **Tailscale:** Confirm the user has a [Tailscale](https://tailscale.com/) account/tailnet with **MagicDNS** and **HTTPS Certificates** enabled (check `tailscale status` on the Mac if available), and Tailscale installed on their iPhone (iOS 18+) or second Mac (macOS 15+).
+- **Mac unlocked & cable check:** Confirm the Mac is **unlocked** (or *System Settings → Privacy & Security → Allow accessories to connect → Always*), and that they are using a **data-capable** micro-USB-to-USB-C cable plugged into the Pi's **`USB`** port (**inner** micro-USB port, **not** the outer `PWR` port, which carries power only).
+  - If macOS *Keyboard Setup Assistant* opens on first plug, instruct the user to choose **ANSI (US)**. On Apple Silicon laptops, approve the accessory while unlocked.
+- **SSH key on Mac:** Check `~/.ssh/id_ed25519.pub` (or generate one if none exists) so the Pi can be configured for key-based SSH during setup.
+
+### 1. Flash & Boot the Pi (Default: No Card Reader via `rpiboot`)
+Assume the user does **not** have a microSD card reader unless they tell you the Pi is already flashed and reachable over SSH.
+- **If the Pi is already flashed with Raspberry Pi OS Lite (64-bit) + Wi-Fi + SSH:** Verify SSH reachability (`ssh <user>@<pi-host>`) and skip to Step 2.
+- **Default bare-Pi `rpiboot` flow (no card reader required):**
+  1. Ask the user to keep the microSD card **out** of the Pi and plug the bare Pi's inner `USB` port into the Mac.
+  2. Verify the Pi enumerates on USB as **`BCM2710 Boot`** (`system_profiler SPUSBDataType | grep -i -C3 "BCM2710\|Broadcom"`). If it doesn't appear, check that they used the inner `USB` port and a data-capable cable.
+  3. Build/run [`rpiboot`](https://github.com/raspberrypi/usbboot) with `mass-storage-gadget64` to boot a tiny RAM Linux image over USB, then ask the user to **slide the microSD card into the Pi while it stays plugged in**.
+  4. Confirm the microSD card appears as a USB block device on the Mac (`diskutil list`), flash **Raspberry Pi OS Lite (64-bit, Bookworm or Trixie)** onto it, configure Wi-Fi (ask for SSID/password or pull from macOS only if authorized) + SSH with the Mac's public key + hostname, eject cleanly, and ask the user to unplug/replug (or reboot) the Pi so it boots from the microSD card onto Wi-Fi.
+  5. Wait ~45–60 seconds and verify SSH reachability (`ssh <user>@<pi-host>`).
 
 ### 2. Install Git & PiKM on the Pi
 Pi OS Lite may not ship `git` by default. Note that a Pi Zero 2 W only has **512 MB RAM**: heavy `apt` upgrades (such as `udev` triggering `update-initramfs`) can OOM-freeze the board (built-in Apple Silicon USB-C ports cannot software-power-cycle VBUS, requiring a physical unplug/replug). Adding a temporary 1 GB swapfile before `apt` / `install.sh` reduces OOM risk.

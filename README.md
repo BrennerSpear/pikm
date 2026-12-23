@@ -1,6 +1,6 @@
 # PiKM (Pi Keyboard & Mouse)
 
-**Turn a $15 Raspberry Pi Zero 2 W into a Passkey-gated USB keyboard and token-scoped USB mouse for your headless Mac.**
+**Turn a Raspberry Pi Zero 2 W into a Passkey-gated USB keyboard and token-scoped USB mouse for your headless Mac.**
 
 - **Human lane (`:443`):** Unlock your Mac's Lock Screen or FileVault pre-boot from your iPhone with **Face ID / Passkey PRF**. No decryption key ever touches the Pi's SD card.
 - **Agent lane (`:8443`):** Let AI agents on your unlocked Mac trigger physical USB mouse clicks (`POST /click`) to approve macOS TCC (`Privacy & Security`) prompts that block synthetic input, with zero access to your password, keyboard, or unlock service.
@@ -32,41 +32,30 @@ During a human unlock, `pikm-web` writes a short-lived one-way inhibit flag so `
 
 ---
 
-## Hardware Needed (~$15–$40)
+## Hardware Needed
 
-1. **[Raspberry Pi Zero 2 W (Board Only, no headers needed)](https://shop.pimoroni.com/en-us/products/raspberry-pi-zero-2-w?variant=39493046075475)** + any microSD card (8 GB+).
-   - *Stock & pricing note (as of Dec 22, 2026):* Official MSRP is $15, and US authorized resellers (Adafruit, PiShop.us, SparkFun, Micro Center) list the bare board around $15–$20 when in stock. We link Pimoroni (an official UK reseller) because it was the only shop not sold out or marked up 3x+ (e.g., ~$68 on Amazon). Board is $16 (limit 1/customer), plus ~$24.33 UK→US International Tracked shipping & pre-paid duties (~$40.33 total landed to NYC/SF). Check [raspberrypi.com](https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/) or local Micro Center stock first if you want to avoid international shipping.
-2. **One short data-capable micro-USB to USB-C cable** (e.g. [Cable Matters Braided USB-C to Micro-USB, 480 Mbps](https://www.amazon.com/dp/B00UUBRX0Y)) — plug into the Pi's **`USB`** port (**inner** micro-USB port, *not* the outer `PWR` port, which has no data lines) and into a USB-C port on your Mac. One cable powers the Pi (~1 W) and carries both USB HID devices.
-
-> **First-plug macOS check:** Plug the Pi in while your Mac is **unlocked** (or set *System Settings → Privacy & Security → Allow accessories to connect → Always*). If *Keyboard Setup Assistant* opens, choose **ANSI (US)** — PiKM types printable US ASCII using a US QWERTY keymap.
-
-> **No microSD card reader?** Unplug the Pi, **remove the microSD card**, and plug the bare Pi's inner `USB` port into your Mac so it enumerates as `BCM2710 Boot`. Run [`rpiboot`](https://github.com/raspberrypi/usbboot) with `mass-storage-gadget64` to boot a live Linux image into the Pi's RAM over USB, slide the card back in while plugged in, and configure Wi-Fi/SSH or re-flash directly from your Mac.
+1. **[Raspberry Pi Zero 2 W (Board Only, no headers needed)](https://shop.pimoroni.com/en-us/products/raspberry-pi-zero-2-w?variant=39493046075475)**
+   - *Stock note (as of Dec 22, 2026):* We link Pimoroni (an official UK reseller) because it was the only shop not sold out or marked up 3x+ on Amazon. International shipping and pre-paid duties apply to US orders (limit 1 per customer); check [raspberrypi.com](https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/) or local Micro Center stock first if you want domestic shipping.
+2. **Any microSD card (8 GB+)** — the Pi Zero 2 W does not include one (e.g. [SanDisk 32GB Ultra microSDHC (A1)](https://www.amazon.com/dp/B08GY9NYRM)). **No microSD card reader needed** — your coding agent flashes the card directly over USB through the Pi.
+3. **One short (~8 in) data-capable micro-USB to USB-C cable** (e.g. [CableCreation Short Braided USB-C to Micro-USB, 0.65 ft / 480 Mbps](https://www.amazon.com/dp/B0744BKDRD)) — plug into the Pi's **`USB`** port (**inner** micro-USB port, *not* the outer `PWR` port, which has no data lines) and into a USB-C port on your Mac. One cable powers the Pi (~1 W) and carries both USB HID devices.
 
 ---
 
-## Fastest Setup: Paste This Repo to Your Agent
+## Setup: Plug In & Paste to Your Agent
 
-1. Flash **Raspberry Pi OS Lite (64-bit)** onto the microSD card with [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (enable Wi-Fi + SSH **with your Mac's SSH public key**). Requires a free [Tailscale](https://tailscale.com/) tailnet with MagicDNS and HTTPS Certificates enabled.
-2. Plug the Pi's **`USB`** (inner data) port into your unlocked Mac.
-3. Paste this prompt into your coding agent (Claude Code, Codex, Antigravity, etc.):
+1. Leave the microSD card **out** of the Pi, and plug the Pi's **`USB`** (inner data) port into your unlocked Mac.
+2. Paste this prompt into your coding agent (Claude Code, Codex, Antigravity, etc.):
    ```text
-   Set up https://github.com/BrennerSpear/pikm on my Raspberry Pi Zero 2 W at <user>@<pi-host>.
+   Set up https://github.com/BrennerSpear/pikm on the Raspberry Pi Zero 2 W plugged into my Mac.
    ```
 
-Your agent follows [`AGENTS.md`](./AGENTS.md) to configure the USB gadget, install both isolated `systemd` services, enable Tailscale HTTPS (`:443` + `:8443`), place the scoped agent click token on your Mac, and hand you the private enrollment URL without ever asking for your Mac password or bootstrap token in chat.
+Your agent follows [`AGENTS.md`](./AGENTS.md) and walks you through everything end-to-end:
 
----
-
-## Phone Setup (iPhone Face ID Unlock)
-
-1. In your own SSH terminal on the Pi, copy the one-time bootstrap token:
-   ```bash
-   sudo cat /var/lib/pikm/bootstrap.token
-   ```
-2. With **Tailscale** active on your iPhone (iOS 18+ Safari) or another Mac (macOS 15+ Safari/Chrome), open `https://<pi-name>.<tailnet>.ts.net`.
-3. Paste the bootstrap token, type your Mac login password directly into the page, and tap **Enroll Passkey & Seal Password** (Face ID prompts twice on iOS 18+: once to create the passkey, once to derive the PRF encryption key).
-4. Tap **Share → Add to Home Screen** on iPhone. If you enroll with **Apple Passkeys** (with iCloud Keychain enabled on the same Apple Account), your passkey syncs automatically across PRF-compatible Apple devices (iOS 18+ / macOS 15+) without separate enrollment per device.
-5. **Revoke your headless Mac's SSH access to the Pi** (first add an SSH key from another device you own, such as a laptop or phone SSH client, for future maintenance; then remove the headless Mac's key from `~/.ssh/authorized_keys` on the Pi). As long as the Mac can SSH into the Pi with `sudo`, a compromised agent on the Mac could bypass the isolation, write directly to `/dev/hidg0`, or intercept the password in RAM during unlock. Revoking SSH locks in the hardware trust boundary.
+1. **Pre-flight checks:** Confirms you have [Tailscale](https://tailscale.com/) on your Mac and iPhone (free account, MagicDNS + HTTPS Certificates enabled), checks that macOS sees the Pi on USB, and reminds you to approve any macOS USB accessory prompt.
+2. **Card-reader-free flashing (`rpiboot`):** Boots a tiny RAM Linux image onto the bare Pi over USB, asks you to slide the microSD card in, and flashes **Raspberry Pi OS Lite (64-bit)** with Wi-Fi and SSH pre-configured. *(If your Pi is already flashed and on Wi-Fi, it skips straight to install.)*
+3. **Install & Tailscale HTTPS:** Configures the USB HID gadget, installs both OS-isolated `systemd` services (`pikm-web` on `:443`, `pikm-agent` on `:8443`), reboots once to activate `/dev/hidg0` and `/dev/hidg1` (pick **ANSI (US)** if macOS *Keyboard Setup Assistant* opens), and installs the scoped agent click token on your Mac.
+4. **iPhone Face ID enrollment:** Hands you your private Tailscale URL (`https://<pi-name>.<tailnet>.ts.net`) to open with Tailscale active on your iPhone (iOS 18+ Safari) or another Mac (macOS 15+ Safari/Chrome). You copy the one-time enrollment token privately and enter it alongside your Mac login password directly on your phone — your agent sees neither — then tap **Enroll Passkey & Seal Password** (Face ID prompts twice to derive the PRF encryption key) and **Share → Add to Home Screen**. Apple Passkeys sync automatically across your PRF-compatible Apple devices via iCloud Keychain.
+5. **Locking down the trust boundary:** Guides you to add an SSH key from another device (laptop or phone) for future maintenance and revoke the headless Mac's SSH access to the Pi so a compromised agent on the Mac can never touch `/dev/hidg0` or the vault.
 
 ---
 
@@ -89,7 +78,7 @@ USB HID is one-way, so the Pi cannot read lock state over USB alone. If you want
 ./mac/install-mac-state-agent.sh "https://<pi-name>.<tailnet>.ts.net:8443"
 ```
 
-It reports `POST :8443/state` (`locked` / `unlocked`) to `pikm-agent`, which publishes a read-only status file for `pikm-web`. Treat it as a convenience indicator, not a security guarantee (it runs on the Mac itself).
+It reports `POST :8443/state` (`locked` / `unlocked`) to `pikm-agent`, which publishes a read-only status file for `pikm-web`. Because the reporter runs on the Mac itself, treat this badge purely as UI convenience.
 
 ---
 
@@ -110,7 +99,9 @@ It reports `POST :8443/state` (`locked` / `unlocked`) to `pikm-agent`, which pub
 - **512 MB RAM during `apt` upgrades:** On a 512 MB Pi Zero 2 W, heavy `apt` upgrades (like `udev` rebuilding `initramfs`) can hit OOM and freeze the board (and built-in Apple Silicon USB-C ports cannot software-power-cycle VBUS, so recovery takes a 2-second unplug/replug). Adding a temporary 1 GB swapfile before running `apt` or `install.sh` reduces OOM risk.
 - **Renaming the Pi in Tailscale:** If you change the Pi's Tailscale hostname after setup, run `sudo tailscale serve reset` (note: this clears all Serve rules on the Pi), re-run the two `tailscale serve --bg` commands (`:443` and `:8443`), update `PIKM_ORIGIN` in `/etc/pikm/pikm.env` to the new `https://<new-hostname>.<tailnet>.ts.net` URL, and restart `pikm-web`. Because the WebAuthn RP ID derives from the hostname, renaming *after* passkey enrollment invalidates existing passkeys — run `pikm reset` and `pikm new-token` to re-enroll under the new hostname.
 
-Follow steps 2–8 in [`AGENTS.md`](./AGENTS.md) directly over SSH for manual setup. To enroll another passkey, rotate the agent token, or wipe the vault:
+### Manual Setup & Token Rotation
+
+For manual setup without an agent, follow steps 2–8 in [`AGENTS.md`](./AGENTS.md) directly over SSH. To enroll another passkey, rotate the agent token, or wipe the vault (disable read-only `overlayfs` first if you enabled step 8):
 
 ```bash
 sudo -u pikm /opt/pikm/.venv/bin/pikm new-token     # print a new enrollment token (then tap "Enroll Another Passkey" in UI)
