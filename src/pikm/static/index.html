@@ -103,6 +103,16 @@
     .primary { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); padding: 16px; font-size: 16px; }
     .primary:hover:not(:disabled) { background: #193121; }
     .secondary { margin-top: 10px; font-size: 13px; color: var(--muted); padding: 10px; }
+    .override {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      color: var(--warn);
+      font: 14px/1.45 system-ui, sans-serif;
+      text-transform: none;
+      letter-spacing: normal;
+    }
+    .override input { flex: none; margin: 3px 0; accent-color: var(--warn); }
     .lock-btn { margin-top: 10px; color: var(--warn); }
     .msg { margin-top: 14px; font-size: 13px; min-height: 20px; line-height: 1.4; color: var(--muted); }
     .msg.ok { color: var(--accent); }
@@ -139,8 +149,12 @@
     </section>
 
     <section id="unlockView" class="hidden">
-      <button id="unlockBtn" type="button" class="primary">Unlock Mac with Face ID / Passkey</button>
-      <button id="lockBtn" type="button" class="lock-btn">Lock Mac</button>
+      <label id="overrideWell" class="well override hidden">
+        <input id="allowUnknown" type="checkbox" autocomplete="off" disabled>
+        I confirm the Mac is at FileVault or the startup login screen.
+      </label>
+      <button id="unlockBtn" type="button" disabled>Unlock Mac with Face ID / Passkey</button>
+      <button id="lockBtn" type="button" disabled class="lock-btn">Lock Mac</button>
       <button id="showEnrollBtn" type="button" class="secondary hidden">Enroll Another Passkey</button>
       <p class="hint">
         Only tap Unlock when your Mac is at the Lock Screen or FileVault prompt — PiKM types blind into whichever field has focus. Add to your iPhone Home Screen (Share → Add to Home Screen) for fast access.
@@ -227,9 +241,36 @@
       return { ciphertext: bufToB64u(ct), iv: bufToB64u(iv) };
     }
 
+    let macState = "unknown";
+    let hidReady = false;
+    let asserting = false;
+    const override = $("allowUnknown");
+    override.checked = false;
+
+    function renderActions() {
+      const unknown = macState === "unknown";
+      if (!unknown || !hidReady) override.checked = false;
+      $("overrideWell").classList.toggle("hidden", !unknown);
+      override.disabled = !unknown || !hidReady || asserting;
+      $("lockBtn").disabled = !hidReady || asserting;
+      const unlock = $("unlockBtn");
+      const allowed = macState === "locked" || (unknown && override.checked);
+      unlock.disabled = !hidReady || asserting || !allowed;
+      unlock.classList.toggle("primary", !unlock.disabled);
+      unlock.textContent = macState === "unlocked" ? "Mac is Already Unlocked"
+        : unknown ? "Unlock Blind with Face ID / Passkey" : "Unlock Mac with Face ID / Passkey";
+    }
+    override.addEventListener("change", renderActions);
+
+    let statusRequest = 0;
     async function refreshStatus() {
+      const request = ++statusRequest;
       try {
         const s = await api("/api/status");
+        if (request !== statusRequest) return;
+        macState = s.mac_state;
+        hidReady = s.configured && s.hid_ready;
+        renderActions();
         $("hidDot").className = "dot " + (s.hid_ready ? "ok" : "err");
         const macLabel = s.mac_state === "locked" ? "Mac Locked"
           : s.mac_state === "unlocked" ? "Mac Unlocked" : "";
@@ -244,13 +285,17 @@
               : s.mac_state === "locked"
                 ? "Mac is locked (self-reported). Tap below to unlock with Face ID / Passkey."
                 : s.mac_state === "unlocked"
-                  ? "Mac is unlocked (self-reported). Tap Lock Mac if you want to lock it now."
-                  : "USB hardware keyboard connected. Tap below to unlock with Face ID / Passkey.")
+                  ? "Unlock is blocked while your Mac is unlocked to keep your password out of open apps."
+                  : "Lock state unknown. Unlocking blind could type your password into an open app.")
           : "Enroll your phone's Passkey once using the bootstrap token from your Pi.";
         $("setupView").classList.toggle("hidden", s.configured);
         $("unlockView").classList.toggle("hidden", !s.configured);
         $("showEnrollBtn").classList.toggle("hidden", !(s.configured && s.has_bootstrap_token));
       } catch (err) {
+        if (request !== statusRequest) return;
+        hidReady = false;
+        renderActions();
+        $("statusText").textContent = "Cannot reach PiKM. Controls are disabled.";
         $("hidDot").className = "dot err";
         $("modeBadge").textContent = "Offline";
         setMsg(err.message, "err");
@@ -258,14 +303,27 @@
     }
 
     async function runBusy(btn, pendingText, fn) {
-      btn.disabled = true;
+      const isAction = btn === $("unlockBtn") || btn === $("lockBtn");
+      if (isAction) {
+        asserting = true;
+        renderActions();
+      } else {
+        btn.disabled = true;
+      }
       setMsg(pendingText);
       try {
         await fn();
       } catch (err) {
         setMsg(err.message, "err");
       } finally {
-        btn.disabled = false;
+        if (isAction) {
+          override.checked = false;
+          asserting = false;
+          renderActions();
+          refreshStatus();
+        } else {
+          btn.disabled = false;
+        }
       }
     }
 
@@ -323,9 +381,11 @@
     }));
 
     async function runAssertion(btn, action) {
+      if (btn.disabled) return;
+      const blind = action === "unlock" && macState === "unknown" && override.checked;
       const pending = action === "lock" ? "Verify Passkey to lock Mac…" : "Waiting for Face ID / Passkey…";
       await runBusy(btn, pending, async () => {
-        const { options } = await api("/api/assert/options", { action });
+        const { options } = await api("/api/assert/options", { action, allow_unknown: blind });
         const publicKey = {
           ...options,
           challenge: b64uToBuf(options.challenge),
@@ -339,6 +399,7 @@
           const prfFirst = cred.getClientExtensionResults?.()?.prf?.results?.first;
           if (!prfFirst) throw new Error("This browser did not return a WebAuthn PRF key.");
           body.key_b64 = bufToB64u(await deriveVaultKeyBytes(new Uint8Array(prfFirst)));
+          body.allow_unknown = blind && override.checked;
           await api("/api/unlock", body);
           setMsg("Keystrokes sent via USB HID.", "ok");
         } else {

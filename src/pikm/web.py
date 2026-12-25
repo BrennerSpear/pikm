@@ -52,11 +52,13 @@ class EnrollBody(EnrollOptionsBody):
 
 class AssertOptionsBody(BaseModel):
     action: str = Field(max_length=32)
+    allow_unknown: bool = Field(default=False, strict=True)
 
 
 class UnlockBody(BaseModel):
     credential: Credential
     key_b64: str = Field(max_length=64)
+    allow_unknown: bool = Field(default=False, strict=True)
 
 
 class LockBody(BaseModel):
@@ -186,14 +188,27 @@ def create_web_app(
         log.info("enrolled a passkey")
         return {"ok": True}
 
+    def require_unlock_state(allow_unknown: bool) -> None:
+        state = read_mac_state(mac_state_path)
+        if state == "unlocked":
+            raise HTTPException(409, "Mac is already unlocked — refusing to type password.")
+        if state != "locked" and not allow_unknown:
+            raise HTTPException(
+                409,
+                "Mac lock state is unknown — confirm FileVault/login-screen override to unlock.",
+            )
+
     @app.post("/api/assert/options")
     def assert_options(body: AssertOptionsBody) -> dict[str, Any]:
         if body.action not in ACTIONS:
             raise HTTPException(400, "unsupported action")
+        if body.action == UNLOCK:
+            require_unlock_state(body.allow_unknown)
         return {"options": auth.authentication_options(body.action)}
 
     @app.post("/api/unlock")
     def unlock(body: UnlockBody) -> dict[str, Any]:
+        require_unlock_state(body.allow_unknown)
         credential = auth.verify_authentication(body.credential, UNLOCK)
         try:
             password = vault.decrypt(credential.credential_id, b64u_decode(body.key_b64))
@@ -201,6 +216,7 @@ def create_web_app(
             raise HTTPException(400, "vault key rejected") from None
         inhibit_duration = max(INHIBIT_SECONDS, 2.0 + len(password) * 0.06)
         with hid_lock:
+            require_unlock_state(body.allow_unknown)
             try:
                 set_inhibit(inhibit_path, inhibit_duration)  # pointer off while we type
             except OSError:
@@ -208,7 +224,10 @@ def create_web_app(
             try:
                 if not keyboard.dry_run:
                     time.sleep(SETTLE_SECONDS)
+                require_unlock_state(body.allow_unknown)
                 keyboard.wake()
+                # Waking the display can take long enough for another report to arrive.
+                require_unlock_state(body.allow_unknown)
                 keyboard.type_text(password, press_enter=True)
             finally:
                 clear_inhibit(inhibit_path)

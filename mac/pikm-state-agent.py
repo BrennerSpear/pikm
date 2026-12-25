@@ -2,9 +2,8 @@
 """Optional macOS LaunchAgent that reports lock state to pikm-agent (:8443/state).
 
 Uses only the macOS standard library and ``ioreg`` (no third-party packages,
-no Accessibility or Screen Recording permissions). Convenience indicator only:
-because this runs on the Mac itself, treat it as informational, not a security
-guarantee.
+no Accessibility or Screen Recording permissions). The unlock guard uses this
+self-report to reduce accidental typing. Reports can lag or be inaccurate.
 """
 
 import json
@@ -17,7 +16,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-POLL_SECONDS = 2.0
+POLL_SECONDS = 0.5
 HEARTBEAT_SECONDS = 15.0
 TIMEOUT_SECONDS = 5.0
 

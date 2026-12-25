@@ -11,6 +11,7 @@ import json
 import os
 import stat
 import struct
+import time
 from pathlib import Path
 
 import cbor2
@@ -22,7 +23,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi.testclient import TestClient
 
 from pikm import cli, passkey
-from pikm.hid import is_inhibited
+from pikm.hid import MAC_STATE_TTL, is_inhibited, write_mac_state
 from pikm.passkey import normalize_origin
 from pikm.vault import Vault, VaultError, b64u_decode, b64u_encode
 from pikm.web import create_web_app
@@ -135,6 +136,7 @@ class Env:
         self.data_dir = tmp_path / "data"
         self.inhibit_path = tmp_path / "inhibit"
         self.mac_state_path = tmp_path / "mac-state.json"
+        write_mac_state(self.mac_state_path, "locked")
         self.keyboard = FakeKeyboard(self.inhibit_path)
         self.app = create_web_app(
             self.data_dir, self.keyboard, origin, self.inhibit_path, self.mac_state_path
@@ -192,6 +194,7 @@ def phone(env: Env) -> SoftAuthenticator:
 
 
 def test_prf_enrollment_and_unlock(env: Env):
+    env.mac_state_path.unlink()
     assert env.status() == {
         "configured": False,
         "passkey_count": 0,
@@ -221,11 +224,81 @@ def test_prf_enrollment_and_unlock(env: Env):
     }
     assert PASSWORD not in on_disk and b64u_encode(phone.vault_key()) not in on_disk
 
+    write_mac_state(env.mac_state_path, "locked")
     response = env.unlock(phone)
     assert response.status_code == 200 and PASSWORD not in response.text
     # Woke the host, typed the password with Enter while the pointer was inhibited.
     assert env.keyboard.calls == [("wake",), ("type", PASSWORD, True, True)]
     assert not is_inhibited(env.inhibit_path) and not env.inhibit_path.exists()
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_unlocked_blocks_even_pending_assertion_but_allows_lock(env: Env, phone, override):
+    credential = env.assertion(phone, "unlock")
+    write_mac_state(env.mac_state_path, "unlocked")
+    options = {"action": "unlock", "allow_unknown": override}
+    body = {
+        "credential": credential,
+        "key_b64": b64u_encode(phone.vault_key()),
+        "allow_unknown": override,
+    }
+    assert env.post("/api/assert/options", options).status_code == 409
+    assert env.post("/api/unlock", body).status_code == 409
+    assert env.keyboard.calls == []
+    assert env.post("/api/lock", {"credential": env.assertion(phone, "lock")}).status_code == 200
+    assert env.keyboard.calls == [("lock",)]
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_unknown_requires_explicit_override_at_both_steps(env: Env, phone, stale):
+    if stale:
+        env.mac_state_path.write_text(
+            json.dumps(
+                {
+                    "state": "locked",
+                    "updated": time.monotonic() - MAC_STATE_TTL - 1,
+                }
+            )
+        )
+    else:
+        env.mac_state_path.unlink()
+    assert env.status()["mac_state"] == "unknown"
+    assert env.post("/api/assert/options", {"action": "unlock"}).status_code == 409
+    options = env.post("/api/assert/options", {"action": "unlock", "allow_unknown": True})
+    assert options.status_code == 200
+    credential = phone.get(options.json()["options"])
+    assert env.unlock(phone, credential).status_code == 409
+    assert env.keyboard.calls == []
+    body = {
+        "credential": credential,
+        "key_b64": b64u_encode(phone.vault_key()),
+        "allow_unknown": True,
+    }
+    assert env.post("/api/unlock", body).status_code == 200
+    assert len(env.typed()) == 1
+
+
+def test_unlock_rechecks_after_decryption(env: Env, phone, monkeypatch):
+    decrypt = env.vault.decrypt
+
+    def decrypt_then_unlock(*args):
+        password = decrypt(*args)
+        write_mac_state(env.mac_state_path, "unlocked")
+        return password
+
+    monkeypatch.setattr(env.vault, "decrypt", decrypt_then_unlock)
+    assert env.unlock(phone).status_code == 409
+    assert env.keyboard.calls == []
+    assert not env.inhibit_path.exists()
+
+
+def test_unlock_rechecks_after_wake_and_clears_inhibit(env: Env, phone, monkeypatch):
+    monkeypatch.setattr(
+        env.keyboard, "wake", lambda: write_mac_state(env.mac_state_path, "unlocked")
+    )
+    assert env.unlock(phone).status_code == 409
+    assert not env.typed()
+    assert not env.inhibit_path.exists()
 
 
 def test_unlock_needs_the_prf_key_and_the_credential_bound_aad(env: Env, phone):
